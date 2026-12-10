@@ -1,0 +1,21 @@
+.env
+node_modules/
+dist/
+.DS_Store
+Thumbs.db
+
+# 开发配套（不入库）
+dataset/
+scripts/
+example.docx
+AGENTS.md
+.claude/
+.workbuddy/
+.tmp-doc/
+.mimocode/
+.ui-mockups/
+.env.example
+*.log
+.service.pid
+start-service.cmd
+stop-service.cmd

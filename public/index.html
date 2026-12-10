@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>我看我家 · KnowMyHouse</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <!-- ===== 报头 ===== -->
+    <header class="masthead">
+      <div class="masthead-inner">
+        <div class="masthead-brand">
+          <h1 class="masthead-title">我看我家</h1>
+          <span class="masthead-en">KnowMyHouse</span>
+        </div>
+        <p class="masthead-tagline">八宅堪舆 · 户型分析 · 离线运行</p>
+        <div class="masthead-actions">
+          <span class="status-pill" id="status">未上传</span>
+          <button class="btn-ghost" id="uploadBtn2" type="button">换一张图</button>
+          <input id="fileInput" type="file" accept="image/*" hidden />
+        </div>
+      </div>
+      <div class="masthead-rule"></div>
+    </header>
+
+    <!-- ===== 单页布局：左边画布 + 右边全部操作 ===== -->
+    <main class="onepage">
+      <!-- 左：画布 + 控制 -->
+      <section class="col-canvas">
+        <div class="canvas-frame" id="stage">
+          <canvas id="canvas"></canvas>
+          <div class="drop-hint" id="dropHint">
+            <div class="drop-hint-icon">⬚</div>
+            <strong>把户型图拖进来</strong>
+            <span>截图、渲染图、线稿都行<br />全部在本机处理，不上传任何数据</span>
+            <button class="btn-primary" id="uploadBtn" type="button">选择文件</button>
+          </div>
+          <div class="progress hidden" id="progress">
+            <div class="progress-bar"><div class="progress-fill"></div></div>
+            <span id="progressText">正在识别…</span>
+          </div>
+          <!-- 罗盘拖转提示 -->
+          <div class="compass-hint" id="compassHint">拖动罗盘外圈对准图上指北针</div>
+        </div>
+        <div class="control-strip" id="controls">
+          <div class="control-group">
+            <label class="ctl-label">房子朝向</label>
+            <select id="facingSelect" class="ctl-select">
+              <option value="0">坐北朝南</option>
+              <option value="45">坐东北朝西南</option>
+              <option value="90">坐东朝西</option>
+              <option value="135">坐东南朝西北</option>
+              <option value="180">坐南朝北</option>
+              <option value="225">坐西南朝东北</option>
+              <option value="270">坐西朝东</option>
+              <option value="315">坐西北朝东南</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label class="ctl-label">微调</label>
+            <div class="ctl-range-wrap">
+              <input id="northRange" type="range" min="0" max="359" value="0" class="ctl-range" />
+              <b id="northText">北 = 图纸上方</b>
+            </div>
+          </div>
+          <button class="btn-ghost" id="mirrorBtn" type="button">镜像</button>
+          <label class="ctl-toggle">
+            <input id="showCompass" type="checkbox" checked />
+            <span class="toggle-track"></span>
+            罗盘
+          </label>
+          <button class="btn-ghost" id="rerunBtn" type="button">重新识别</button>
+        </div>
+      </section>
+
+      <!-- 右：全部操作纵向堆叠 -->
+      <aside class="col-panel">
+        <!-- 判定点 -->
+        <div class="panel-card">
+          <h3 class="panel-title">判定点</h3>
+          <p class="panel-desc">点一个格子，再到图上点那个位置</p>
+          <div class="slots" id="slots"></div>
+          <p class="tips" id="slotsTips"></p>
+          <details class="manual">
+            <summary>不方便点图？直接选方位</summary>
+            <div class="manual-grid" id="manualSlots"></div>
+          </details>
+        </div>
+
+        <!-- 常住者 -->
+        <div class="panel-card">
+          <h3 class="panel-title">常住者</h3>
+          <p class="panel-desc">出生年 + 性别用于算命卦，只存本机</p>
+          <div class="people" id="peopleList"></div>
+          <button class="btn-ghost small" id="addPersonBtn" type="button">＋ 添加常住者</button>
+        </div>
+
+        <!-- 分析 -->
+        <div class="panel-card analysis-card">
+          <div class="analysis-header">
+            <h3 class="panel-title">分析</h3>
+            <div class="tone-switch" id="toneFilter">
+              <button class="chip active" data-tone="measured" type="button">克制</button>
+              <button class="chip" data-tone="traditional" type="button">师父口吻</button>
+            </div>
+          </div>
+          <div class="analysis-body" id="result">
+            <p class="empty-text">上传户型图后自动生成讲评。</p>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- ===== 页脚 ===== -->
+    <footer class="colophon">
+      <div class="colophon-rule"></div>
+      <div class="colophon-inner">
+        <p>离线运行 · 不做命运预测，结论仅作传统空间经验参考</p>
+        <p class="colophon-meta" id="footInfo"></p>
+      </div>
+    </footer>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
