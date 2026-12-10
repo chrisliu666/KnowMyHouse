@@ -863,14 +863,16 @@ function bind() {
   let suppressClick = false;
   function compassHitTest(cssX, cssY) {
     if (!state.showCompass || !state.image) return false;
+    // 正在选点放置时，画布任何位置都优先落点，罗盘不抢占
+    if (state.activeSlot) return false;
     const k = (state.css.w || 1) / state.workW;
     const center = planCenter();
     const cx = center.x * k;
     const cy = center.y * k;
     const outer = Math.min(state.workW, state.workH) * 0.44 * k;
     const dist = Math.hypot(cssX - cx, cssY - cy);
-    // 外圈可抓区域：内圈 0.55 倍到外径 1.15 倍
-    return dist > outer * 0.55 && dist < outer * 1.15;
+    // 只抓盘面外圈细环（含北向箭头），不占用图面中间区域
+    return dist > outer * 0.9 && dist < outer * 1.25;
   }
 
   canvas.addEventListener("pointerdown", (event) => {
