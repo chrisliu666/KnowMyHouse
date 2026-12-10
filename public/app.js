@@ -239,16 +239,25 @@ function roomDirectionAt(room) {
 /* ---------------- 绘制 ---------------- */
 
 function fitCanvas() {
-  const available = Math.max(320, stage.clientWidth - 2);
-  const cssW = Math.min(available, 1080);
-  const cssH = Math.round((cssW * state.workH) / state.workW);
+  // 画布 CSS 尺寸由 JS 全权决定（宽高都做 contain 收敛，保持位图等比），
+  // CSS 侧不能有 max-height/width 覆盖，否则显示盒子与位图比例不一致，点击映射会错位。
+  const frameW = Math.max(240, stage.clientWidth - 2);
+  const frameH = Math.max(240, window.innerHeight - 232);
+  let cssW = Math.min(frameW, 1080);
+  let cssH = (cssW * state.workH) / state.workW;
+  if (cssH > frameH) {
+    cssH = frameH;
+    cssW = (cssH * state.workW) / state.workH;
+  }
+  cssW = Math.round(cssW);
+  cssH = Math.round(cssH);
   const dpr = window.devicePixelRatio || 1;
-  if (state.css.w !== cssW || state.css.h !== cssH) {
+  if (state.css.w !== cssW || state.css.h !== cssH || state.css.dpr !== dpr) {
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
-    state.css = { w: cssW, h: cssH };
+    state.css = { w: cssW, h: cssH, dpr };
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { w: cssW, h: cssH, dpr };
@@ -851,6 +860,7 @@ function bind() {
 
   // ---- 罗盘拖转：抓住罗盘外圈旋转，对准图上的指北针 ----
   let compassDrag = null;
+  let suppressClick = false;
   function compassHitTest(cssX, cssY) {
     if (!state.showCompass || !state.image) return false;
     const k = (state.css.w || 1) / state.workW;
@@ -867,7 +877,12 @@ function bind() {
     const rect = canvas.getBoundingClientRect();
     const cssX = event.clientX - rect.left;
     const cssY = event.clientY - rect.top;
-    if (!compassHitTest(cssX, cssY)) return;
+    if (!compassHitTest(cssX, cssY)) {
+      suppressClick = false;
+      return;
+    }
+    // 罗盘手势结束后的 click 会冒出来（preventDefault 拦不住），标记吞掉
+    suppressClick = true;
     const k = (state.css.w || 1) / state.workW;
     const center = planCenter();
     const cx = center.x * k;
@@ -922,13 +937,13 @@ function bind() {
 
   // 点图取点：槽位处于待选状态时，点哪儿取哪儿
   canvas.addEventListener("click", (event) => {
+    if (suppressClick) return;
     if (!state.image || !state.activeSlot) return;
     const rect = canvas.getBoundingClientRect();
-    const cw = state.css.w || rect.width;
-    const ratio = cw / state.workW;
-    const viewx = (event.clientX - rect.left) / ratio;
+    // 按实际显示盒子逐轴映射回工作坐标，任何缩放/留白都不会错位
+    const viewx = ((event.clientX - rect.left) * state.workW) / rect.width;
     const x = state.mirrored ? state.workW - viewx : viewx;
-    const y = (event.clientY - rect.top) / ratio;
+    const y = ((event.clientY - rect.top) * state.workH) / rect.height;
     state.picks[state.activeSlot] = { x, y };
     state.activeSlot = "";
     analyzeAndRender();

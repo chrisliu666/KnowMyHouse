@@ -314,21 +314,16 @@ body {
   border-radius: var(--radius-lg);
   overflow: hidden;
   min-height: 360px;
-  max-height: calc(100vh - 220px);
   box-shadow: var(--shadow-md);
   transition: box-shadow 0.4s var(--ease);
 }
+/* 画布尺寸完全由 JS 按位图等比给出（含高宽双收敛），
+   这里不能再加 width/max-height/object-fit，否则盒子与位图比例不一致会导致点击错位 */
 .canvas-frame canvas {
-  max-height: calc(100vh - 220px);
-  object-fit: contain;
+  display: block;
 }
 .canvas-frame:hover {
   box-shadow: var(--shadow-lg);
-}
-.canvas-frame canvas {
-  display: block;
-  width: 100%;
-  height: auto;
 }
 
 .drop-hint {
