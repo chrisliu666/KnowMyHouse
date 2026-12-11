@@ -33,6 +33,9 @@ npm start
 - `server.js` — 本地静态服务器（`npm start`）
 - `README-v0.md` — 早期产品文档存档
 
----
+## ☕ 支持独立开发
 
-离线运行 · 不做命运预测，结论仅作传统空间经验参考。
+如果你觉得我的项目对你有帮助，
+欢迎请我喝杯咖啡，支持后续开发。
+
+[❤️ 支持我的开发工作 https://afdian.com/a/chrisliu666](https://afdian.com/a/chrisliu666)
