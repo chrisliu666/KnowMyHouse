@@ -2,7 +2,7 @@
 
 **在线访问（GitHub Pages）：https://chrisliu666.github.io/KnowMyHouse/**
 
-八宅堪舆户型分析工具：上传户型图，标注关键点位，按常住者的出生年与性别生成分人讲评。完全离线运行，数据只留在本机。
+八宅堪舆户型分析工具：上传户型图，标注关键点位，按常住者的出生年与性别生成讲评。完全离线运行，数据只留在本机。
 
 ## 使用流程
 
@@ -31,7 +31,7 @@ npm start
 
 - `public/` — 前端：`index.html`、`app.js`（标注与流程）、`bagua.js`（命卦内核）、`script.js`（讲评生成）、`styles.css`
 - `server.js` — 本地静态服务器（`npm start`）
-- `README-v0.md` — 早期产品文档存档
+- `README.md` — 本文档
 
 ## ☕ 支持独立开发
 
