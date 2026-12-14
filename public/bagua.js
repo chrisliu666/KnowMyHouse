@@ -70,21 +70,7 @@ const STAR_MEANING = {
   绝命: { traditional: "绝命主损害，八宅中最忌", measured: "传统上视为最需回避的方位" }
 };
 
-// 每个星适合放什么、不适合放什么。这是八宅里最实用的一张表，
-// 有了它即使没识别出房间名，也能对每个方位给出具体用法。
-const STAR_USAGE = {
-  生气: { best: "主卧、书房、餐桌、起居活动区", avoid: "卫生间、储物间（压住最旺的一方）" },
-  天医: { best: "厨房、卧室、老人房", avoid: "卫生间、杂物堆放" },
-  延年: { best: "主卧、客厅、长辈房", avoid: "储物间、空置" },
-  伏位: { best: "书房、静室、储物", avoid: "穿堂动线、频繁开门" },
-  祸害: { best: "储物间、走廊、卫生间", avoid: "主卧、灶位" },
-  六煞: { best: "卫生间、储物间、走廊", avoid: "主卧、灶位、神位" },
-  五鬼: { best: "储物间、卫生间", avoid: "主卧、灶位、入户门" },
-  绝命: { best: "储物间、卫生间、过道", avoid: "主卧、床位、灶位、入户门" }
-};
-
 const DIRECTION_BY_KEY = new Map(DIRECTIONS.map((item) => [item.key, item]));
-const DIRECTION_BY_TRIGRAM = new Map(DIRECTIONS.map((item) => [item.trigram, item]));
 
 /** 度数（0=北，顺时针）→ 八方位键。 */
 export function degreeToDirection(degree) {
@@ -96,11 +82,6 @@ export function degreeToDirection(degree) {
 /** 八方位键 → 中文名。 */
 export function directionLabel(key) {
   return DIRECTION_BY_KEY.get(key)?.label || key;
-}
-
-/** 八方位键 → 对应卦。 */
-export function directionTrigram(key) {
-  return DIRECTION_BY_KEY.get(key)?.trigram || null;
 }
 
 /* ---------------- 命卦 ---------------- */
@@ -555,195 +536,11 @@ export function markerDirection(point, center, northAngle = 0) {
   return degreeToDirection(bearingFromCenter(point, center, northAngle));
 }
 
-/**
- * 点位列表 → 形煞判定所需的「结构事实」。
- * 位置类点位（灶、卫生间、洗衣机、入户门、沙发、床）由坐标推方位；
- * 朝向类（床头）由用户单独指定；跨点位的冲突（灶与水盆相冲）在这里一并判定。
- */
-export function markersToFacts(markers, center, northAngle = 0, extra = {}) {
-  const facts = { ...extra };
-  const positions = {};
-
-  for (const marker of markers || []) {
-    if (!marker || !Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
-    const direction = markerDirection(marker, center, northAngle);
-    positions[marker.type] = { ...marker, direction };
-    switch (marker.type) {
-      case "stove":
-        facts.stove = direction;
-        break;
-      case "bath":
-        facts.bath = direction;
-        break;
-      case "laundry":
-        facts.laundry = direction;
-        break;
-      case "mainDoor":
-        facts.mainDoor = direction;
-        break;
-      case "sofa":
-        facts.sofa = direction;
-        if (marker.back === false) facts.sofaNoBack = true;
-        break;
-      case "bed":
-        facts.bedRoom = direction;
-        if (marker.facing) facts.bedHead = marker.facing;
-        break;
-      case "sink":
-        facts.sink = direction;
-        break;
-      default:
-        break;
-    }
-  }
-
-  // 灶与水盆相冲：正对（方位相差 150°–210°）或贴得过近
-  const stove = positions.stove;
-  const sink = positions.sink;
-  if (stove && sink) {
-    const diff = angleBetweenDirections(stove.direction, sink.direction);
-    const close = Math.hypot(stove.x - sink.x, stove.y - sink.y) < 2.2;
-    if (close || (diff >= 150 && diff <= 210)) facts.stoveWaterConflict = true;
-  }
-
-  return facts;
-}
-
 /** 两个方位键之间的最小夹角（度）。 */
 export function angleBetweenDirections(a, b) {
   const center = (key) => DIRECTIONS.find((item) => item.key === key)?.center ?? 0;
   const diff = Math.abs(center(a) - center(b)) % 360;
   return diff > 180 ? 360 - diff : diff;
-}
-
-/* ---------------- 从房间自动推断判定点 ---------------- */
-
-// 只有这四类房间能直接推出判定点，其余房间类型不参与
-const ROOM_TO_POINT = {
-  kitchen: { type: "stove", label: "灶位" },
-  bath: { type: "bath", label: "卫生间" },
-  master: { type: "bedRoom", label: "主卧" },
-  entry: { type: "mainDoor", label: "入户门" }
-};
-
-/**
- * 房间列表 → 判定点。同类房间取面积最大的一个（一户通常只有一个厨房/主卧）。
- * @param {Array<{space, x, y, w, h}>} rooms
- */
-export function inferPointsFromRooms(rooms) {
-  const points = [];
-  for (const [space, meta] of Object.entries(ROOM_TO_POINT)) {
-    const candidates = (rooms || []).filter((room) => room.space === space);
-    if (candidates.length === 0) continue;
-    const room = candidates.reduce((best, item) =>
-      item.w * item.h > best.w * best.h ? item : best
-    );
-    points.push({
-      type: meta.type,
-      label: meta.label,
-      space,
-      x: room.x + room.w / 2,
-      y: room.y + room.h / 2
-    });
-  }
-  return points;
-}
-
-const CORNER_CELLS = [
-  ["NW", 0, 0], ["N", 1, 0], ["NE", 2, 0],
-  ["W", 0, 1], ["E", 2, 1],
-  ["SW", 0, 2], ["S", 1, 2], ["SE", 2, 2]
-];
-
-/**
- * 九宫缺角：把户型包围盒切成 3×3，外圈八格若几乎没有房间覆盖（<15%）就算缺角。
- * 这是纯几何判断，替代原来靠人工勾选缺角方位。
- */
-export function computeMissingCorners(rooms) {
-  if (!rooms || rooms.length === 0) return [];
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -Infinity;
-  let y1 = -Infinity;
-  for (const room of rooms) {
-    x0 = Math.min(x0, room.x);
-    y0 = Math.min(y0, room.y);
-    x1 = Math.max(x1, room.x + room.w);
-    y1 = Math.max(y1, room.y + room.h);
-  }
-  const cellW = (x1 - x0) / 3;
-  const cellH = (y1 - y0) / 3;
-  if (!(cellW > 0) || !(cellH > 0)) return [];
-
-  const missing = [];
-  for (const [key, gx, gy] of CORNER_CELLS) {
-    const cx0 = x0 + gx * cellW;
-    const cy0 = y0 + gy * cellH;
-    let area = 0;
-    for (const room of rooms) {
-      const ix = Math.max(0, Math.min(cx0 + cellW, room.x + room.w) - Math.max(cx0, room.x));
-      const iy = Math.max(0, Math.min(cy0 + cellH, room.y + room.h) - Math.max(cy0, room.y));
-      area += ix * iy;
-    }
-    if (area / (cellW * cellH) < 0.15) missing.push(key);
-  }
-  return missing;
-}
-
-/* ---------------- 房间 × 人 的吉凶矩阵 ---------------- */
-
-export const SPACE_LABELS = {
-  living: "客厅",
-  dining: "餐厅",
-  master: "主卧",
-  secondary: "次卧",
-  kids: "儿童房",
-  study: "书房",
-  kitchen: "厨房",
-  bath: "卫生间",
-  entry: "玄关",
-  balcony: "阳台",
-  storage: "储物",
-  corridor: "过道",
-  other: "房间"
-};
-
-/** 某颗星适合/不适合做什么。 */
-export function starUsage(star) {
-  return STAR_USAGE[star] || { best: "", avoid: "" };
-}
-
-/**
- * 逐间房判定：每个房间落在哪个方位，对这个方位上的每个人分别是什么星。
- * 不依赖房间名——认不出名字也会按面积排序编号，照样给出吉凶。
- */
-export function analyzeRooms(rooms, center, northAngle, people) {
-  const sorted = [...(rooms || [])].sort((a, b) => b.w * b.h - a.w * a.h);
-  return sorted.map((room, index) => {
-    const point = { x: room.x + room.w / 2, y: room.y + room.h / 2 };
-    const direction = markerDirection(point, center, northAngle);
-    const stars = (people || []).map((person) => {
-      const star = starAt(person.trigram, direction);
-      return {
-        name: person.name,
-        star: star.star,
-        tone: star.tone,
-        level: star.level,
-        kind: star.kind,
-        usage: STAR_USAGE[star.star] || null
-      };
-    });
-    const known = room.space && room.space !== "other";
-    return {
-      name: room.name || (known ? SPACE_LABELS[room.space] : `房间${index + 1}`),
-      space: room.space || "other",
-      labeled: Boolean(room.name) || known,
-      direction,
-      directionLabel: directionLabel(direction),
-      area: Math.round(room.w * room.h),
-      stars
-    };
-  });
 }
 
 /* ---------------- 整体评分 ---------------- */
@@ -765,32 +562,18 @@ const ISSUE_WEIGHT = {
 
 /**
  * 给整户打分（对应文档里客户问「能打多少分」）。
- * 只由可判定的结构事实与房间方位分布决定，不做吉凶承诺。
+ * 只由可判定的结构事实与点位分布决定，不做吉凶承诺。
  */
-export function scoreHouse({ issues = [], roomRows = [], people = [], pointsCount = 0 } = {}) {
+export function scoreHouse({ issues = [], people = [], pointsCount = 0 } = {}) {
   let score = 100;
   const notes = [];
   let confidence = "高";
 
-  // 先看「识别质量」：判不出来的东西越多，分数越不能当真
-  const totalArea = roomRows.reduce((sum, row) => sum + row.area, 0) || 1;
-  const maxShare = roomRows.length
-    ? Math.max(...roomRows.map((row) => row.area / totalArea))
-    : 0;
+  // 可判定项不足时，分数越不能当真
   if (pointsCount < 2) {
     score -= 10;
     confidence = "低";
     notes.push("可判定项不足 2 处 −10");
-  }
-  if (roomRows.length > 12) {
-    score -= 8;
-    if (confidence === "高") confidence = "中";
-    notes.push(`房间切分偏碎（${roomRows.length} 间）−8`);
-  }
-  if (maxShare > 0.45) {
-    score -= 6;
-    if (confidence === "高") confidence = "中";
-    notes.push("有房间被合并成一大块 −6");
   }
 
   for (const issue of issues) {
@@ -800,30 +583,19 @@ export function scoreHouse({ issues = [], roomRows = [], people = [], pointsCoun
   }
 
   // 主卧落在任何一位常住者的绝命/五鬼方，再扣一次
-  const masterRow = roomRows.find((row) => row.space === "master") || null;
-  if (masterRow) {
-    for (const star of masterRow.stars) {
-      if (star.star === "绝命" || star.star === "五鬼") {
-        score -= 6;
-        notes.push(`主卧在${star.name}的${star.star}方 −6`);
-      }
-    }
-  }
-
-  // 完全没有吉位可用（所有房间对所有人都是凶星）时说明格局确实不佳
-  if (roomRows.length > 0 && people.length > 0) {
-    const anyGood = roomRows.some((row) => row.stars.some((star) => star.kind === "auspicious"));
-    if (!anyGood) {
-      score -= 8;
-      notes.push("所有房间均落在凶方 −8");
+  for (const person of people) {
+    const bed = person.points?.bedRoom;
+    if (bed && (bed.star === "绝命" || bed.star === "五鬼")) {
+      score -= 6;
+      notes.push(`主卧在${person.name}的${bed.star}方 −6`);
     }
   }
 
   score = Math.max(0, Math.min(100, Math.round(score)));
   const scale =
     score >= 85 ? "挺好" : score >= 70 ? "中等偏上" : score >= 55 ? "中等" : score >= 40 ? "中等偏下" : "偏下";
-  // 识别质量不足时，等级只作参考，不给「上等」这种容易被当成结论的说法
-  const grade = confidence === "低" ? `参考（识别质量不足，原评${scale}）` : scale;
+  // 可判定项不足时，等级只作参考，不给「上等」这种容易被当成结论的说法
+  const grade = confidence === "低" ? `参考（可判定项不足，原评${scale}）` : scale;
 
   return { score, grade, notes, confidence };
 }

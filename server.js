@@ -41,24 +41,8 @@ const mimeTypes = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml",
-  // 离线 OCR 依赖：wasm 运行时、ONNX 模型、词表
-  ".wasm": "application/wasm",
-  ".onnx": "application/octet-stream",
   ".txt": "text/plain; charset=utf-8"
 };
-
-// 离线模式：行政区划从本地 JSON 读取，运行时不依赖任何外部服务。
-const locationTreePath = join(publicDir, "data", "guangdong-locations.json");
-const fullLocationTree = JSON.parse(readFileSync(locationTreePath, "utf8"));
-
-function getLocationOptions(query) {
-  const tree = fullLocationTree;
-  const { province, city, district } = query;
-  if (!province) return Object.keys(tree);
-  if (!city) return Object.keys(tree[province] || {});
-  if (!district) return Object.keys(tree[province]?.[city] || {});
-  return tree[province]?.[city]?.[district] || [];
-}
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -91,18 +75,6 @@ const server = http.createServer(async (req, res) => {
       app: "KnowMyHouse",
       mode: "offline",
       time: new Date().toISOString()
-    });
-    return;
-  }
-
-  if (req.method === "GET" && req.url.startsWith("/api/locations")) {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    sendJson(res, 200, {
-      options: getLocationOptions({
-        province: url.searchParams.get("province"),
-        city: url.searchParams.get("city"),
-        district: url.searchParams.get("district")
-      })
     });
     return;
   }

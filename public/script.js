@@ -8,21 +8,9 @@
 //
 // 明确不做：不建议"谁睡哪间房"。只描述"这间对这人是加分还是偏耗"，以及不搬房也能做的化解。
 
-import { starAt, directionLabel } from "./bagua.js";
+import { starAt, directionLabel, pickTone } from "./bagua.js";
 
 /* ---------------- 白话词表 ---------------- */
-
-// 星 → 一句人话
-const STAR_PHRASE = {
-  生气: "这套房里最旺的一处",
-  天医: "跟健康和饮食相关的好位置",
-  延年: "稳当，适合长住",
-  伏位: "平顺，不出什么岔子",
-  祸害: "容易添些小摩擦",
-  六煞: "容易牵扯是非",
-  五鬼: "偏耗，容易白费力气",
-  绝命: "最该避开的方向"
-};
 
 // 点位 → 好处 / 代价（按点位类型换说法，避免千人一面）
 const POINT_WORDS = {
@@ -46,21 +34,6 @@ const POINT_REMEDY = {
   laundry: "条件允许时移到东侧或北侧阳台。不便移就在机身贴个青龙牌。",
   sofa: "背后加个矮柜、餐边柜或吧台当靠山；不加柜子也可换高背沙发。",
   dining: "保持桌面整洁、光线明亮，别堆杂物。"
-};
-
-// 形煞的白话解释（标题太短，直接说会像汇报；这里按大师的口气写一句）
-const ISSUE_PLAIN = {
-  bath_nw: "厕所是下水，传统上叫「水淹天门」，对男主不利。",
-  kitchen_nw: "厨房是火气最重的地方，西北对应男主人，放这儿对男主不利。",
-  bath_sw: "厕所偏湿，这个方向对应女主，对她不利。",
-  stove_water: "灶台正对水槽，日常也别扭，容易拌嘴。",
-  stove_same_as_door: "进门就能看到灶台，传统上叫「开门见灶」。",
-  corner_missing: "户型缺了一块，那个方向容易使不上劲。",
-  bath_door_faces_bed: "厕所门正对床，湿气容易扑床上。",
-  door_faces_door: "主卧门和大门对冲，休息不容易安稳。",
-  sofa_no_back: "沙发背后空着，坐着心里不踏实。",
-  laundry_sw: "洗衣机动静大，这个方向对应女主，对她不利。",
-  sharp_corner_visible: "阳台或窗外正对着楼栋尖角，传统上认为需要遮挡或缓解。"
 };
 
 // 缺角的白话影响（按方位）
@@ -149,10 +122,10 @@ function needsRemedy(people, point) {
  *   issues:  analyzeFengShui 输出的形煞
  *   score:   scoreHouse 输出
  *   wealth:  财位方位键
- *   quality: roomQuality 结果
+ *   tone:    "measured"（克制，默认）或 "traditional"（师父口吻），决定形煞文案口径
  * @returns {{ blocks: Array, footer: string }}
  */
-export function narrate({ people = [], points = [], issues = [], score = null, wealth = null, quality = null, footprint = null, bedHead = "", structural = {}, bedroomAssign = {} } = {}) {
+export function narrate({ people = [], points = [], issues = [], score = null, wealth = null, footprint = null, bedHead = "", bedroomAssign = {}, tone = "measured" } = {}) {
   const blocks = [];
   const byType = (type) => points.find((point) => point.type === type);
 
@@ -163,17 +136,14 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
   if (score && !fragile) {
     overview.push({ text: `这套房子${score.grade}。`, tone: "normal" });
   }
-  // 识别质量不足时，把"缺角"这类形状结论一并撤掉，不给没有依据的判断
-  const shapeIssues = quality && quality.ok ? issues : issues.filter((issue) => issue.id !== "corner_missing");
-  const worst = shapeIssues[0];
+  const worst = issues[0];
   if (worst) {
     overview.push({ text: `最该处理的是${worst.title}。`, tone: "bad" });
   } else if (points.length >= 2) {
     overview.push({ text: "没有明显的大问题，主要看几处位置对不对。", tone: "good" });
   }
-  if (fragile || (quality && !quality.ok)) {
-    const shapeNote = shapeLines.length > 0 ? "户型外形已读出，" : "不评价户型形状，";
-    overview.push({ text: `房间没切准，${shapeNote}下面只按你点的位置说。`, tone: "muted" });
+  if (fragile) {
+    overview.push({ text: "可判定的位置还少，下面的结论只作参考。", tone: "muted" });
   }
   overview.push(...shapeLines);
   if (overview.length > 0) blocks.push({ title: "", lines: overview });
@@ -191,13 +161,14 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
   }
 
   /* 3. 厨房 → 卧室 → 卫生间 → 入户（文档的顺序：先看厨房和卧室） */
-  for (const type of ["stove", "bedRoom", "bath", "mainDoor", "laundry", "sofa", "dining"]) {
+  const shownIssues = new Set();
+  for (const type of ["stove", "sink", "bedRoom", "bath", "mainDoor", "laundry", "sofa", "dining"]) {
     const point = byType(type);
     if (!point) continue;
 
     const lines = [];
     const where = {
-      stove: "灶台", bedRoom: "主卧", mainDoor: "入户门", bath: "卫生间",
+      stove: "灶台", sink: "水盆", bedRoom: "主卧", mainDoor: "入户门", bath: "卫生间",
       laundry: "洗衣机", sofa: "沙发", dining: "餐桌"
     }[type] || type;
     lines.push({ text: `${where}在${directionLabel(point.direction)}。`, tone: "normal" });
@@ -221,12 +192,12 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
       lines.push({ text: "其余人影响不大。", tone: "muted" });
     }
 
-    // 这一处相关的形煞先说；通用化解默认不重复，卧室方位等独立问题除外
-    const related = shapeIssues.filter((issue) => RELATED_ISSUE[type]?.includes(issue.id));
+    // 这一处相关的形煞先说；同一处形煞只说一次（灶与水盆会挂同一条），避免重复
+    const related = issues.filter((issue) => RELATED_ISSUE[type]?.includes(issue.id) && !shownIssues.has(issue.id));
     for (const issue of related) {
-      // 这一段开头已经说了位置，形煞只补"为什么不好"，不再重复一遍
-      const plain = ISSUE_PLAIN[issue.id] || `${issue.title}。`;
-      lines.push({ text: plain, tone: "bad" });
+      shownIssues.add(issue.id);
+      // 这一段开头已经说了位置，形煞只补"为什么不好"，文案按所选口径取
+      lines.push({ text: pickTone(issue.reason, tone) || `${issue.title}。`, tone: "bad" });
       lines.push(...remedyLines(issue));
     }
 
@@ -263,16 +234,11 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
   }
 
   /* 3.6 结构问题：没挂在点位段里的，单独说 */
-  const structIssues = shapeIssues.filter((issue) => {
-    // 已经在点位段里说过的不再重复
-    const alreadyShown = Object.values(RELATED_ISSUE).some((ids) => ids.includes(issue.id));
-    return !alreadyShown;
-  });
+  const structIssues = issues.filter((issue) => !shownIssues.has(issue.id));
   if (structIssues.length > 0) {
     const lines = [];
     for (const issue of structIssues) {
-      const plain = ISSUE_PLAIN[issue.id] || `${issue.title}。`;
-      lines.push({ text: plain, tone: "bad" });
+      lines.push({ text: pickTone(issue.reason, tone) || `${issue.title}。`, tone: "bad" });
       lines.push(...remedyLines(issue));
     }
     blocks.push({ title: "其他问题", lines });

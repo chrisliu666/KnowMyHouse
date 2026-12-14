@@ -1,15 +1,11 @@
 // 我看我家 · KnowMyHouse
 //
-// 极简闭环：上传户型图 → 自动识别房间 → 叠加二十四山盘面 → 输出分人结论。
-// 全部在本机完成：OpenCV.js 做房间分割，PP-OCR 读房间名，bagua.js 做命卦与形煞推算。
-// 没有手工画框、没有点位拖拽、没有多视图切换。
+// 极简闭环：上传户型图 → 校准北向 → 手动点判定点 → 填常住者 → 出讲评。
+// 全部在本机完成：footprint.js 提取建筑轮廓，bagua.js 做命卦与形煞推算，script.js 生成讲评。
+// 没有图像识别、没有联网请求，数据只存本机。
 
 import {
   analyzeFengShui,
-  analyzeRooms,
-  bearingFromCenter,
-  computeMissingCorners,
-  degreeToDirection,
   directionLabel,
   favorableDirections,
   lifeGua,
@@ -18,9 +14,7 @@ import {
   pickTone,
   scoreHouse,
   starMap,
-  starUsage,
-  wealthDirection,
-  SPACE_LABELS
+  wealthDirection
 } from "./bagua.js";
 import { narrate } from "./script.js";
 import { analyzeFootprint } from "./footprint.js";
@@ -28,7 +22,7 @@ import { analyzeFootprint } from "./footprint.js";
 const WORK_MAX_SIDE = 1400;
 const STORAGE_KEY = "knowmyhouse-v1";
 
-// 判定点由客户在图上点选；房间识别只用来估算盘心与画辅助框
+// 判定点由客户在图上点选；盘心来自建筑外轮廓分析
 
 const DIRECTION_ALL = [
   ["N", "北"], ["NE", "东北"], ["E", "东"], ["SE", "东南"],
@@ -51,9 +45,7 @@ const state = {
   image: null,
   workW: 0,
   workH: 0,
-  rooms: [],
   points: [],
-  missingCorners: [],
   people: [],
   northAngle: 0,
   mirrored: false,
@@ -66,8 +58,7 @@ const state = {
   bedHead: "",
   footprint: null,
   activeSlot: "",
-  css: { w: 0, h: 0 },
-  busy: false
+  css: { w: 0, h: 0 }
 };
 
 /* ---------------- 持久化（只存人、朝向、口径） ---------------- */
@@ -136,23 +127,9 @@ function loadImageFile(file) {
   });
 }
 
-/* ---------------- 自动识别 ---------------- */
+/* ---------------- 载入户型图 ---------------- */
 
-function setBusy(busy, text) {
-  state.busy = busy;
-  $("progress").classList.toggle("hidden", !busy);
-  if (text) $("progressText").textContent = text;
-}
-
-
-
-
-
-
-
-
-
-async function recognize(image) {
+function applyImage(image) {
   state.image = image;
   $("dropHint").classList.add("hidden");
   $("status").textContent = `${image.naturalWidth}×${image.naturalHeight}`;
@@ -160,14 +137,12 @@ async function recognize(image) {
   const work = boxDownscale(image, WORK_MAX_SIDE);
   state.workW = work.width;
   state.workH = work.height;
-  state.rooms = [];
   state.points = [];
   state.picks = { stove: null, bath: null, bedRoom: null, mainDoor: null, sink: null, laundry: null, sofa: null, dining: null };
   state.structural = { bathDoorFacesBed: false, bedroomDoorFacesMainDoor: false, sofaNoBack: false, sharpCornerVisible: false };
   state.bedroomAssign = { secondary1: "", secondary2: "" };
   state.bedHead = "";
   state.activeSlot = "";
-  state.missingCorners = [];
 
   // 建筑外轮廓：盘心 / 方正 / 缺角（纯 JS，零依赖）
   try {
@@ -175,10 +150,6 @@ async function recognize(image) {
   } catch {
     state.footprint = null;
   }
-  state.missingCorners =
-    state.footprint && state.footprint.ok
-      ? state.footprint.missingCorners
-      : [];
 
   draw();
   analyzeAndRender();
@@ -191,50 +162,21 @@ function viewX(x) {
 }
 
 function planCenter() {
-  // 优先用建筑外轮廓的中心：它比分房间框稳得多，检测框常漏掉阳台/入户，跟着会把盘面带偏
+  // 优先用建筑外轮廓的中心；轮廓提取失败时退回画布中心
   if (state.footprint && state.footprint.ok) return state.footprint.center;
-  if (state.rooms.length === 0) {
-    return { x: state.workW / 2, y: state.workH / 2 };
-  }
-  let x0 = Infinity;
-  let y0 = Infinity;
-  let x1 = -Infinity;
-  let y1 = -Infinity;
-  for (const room of state.rooms) {
-    x0 = Math.min(x0, room.x);
-    y0 = Math.min(y0, room.y);
-    x1 = Math.max(x1, room.x + room.w);
-    y1 = Math.max(y1, room.y + room.h);
-  }
-  return { x: viewX((x0 + x1) / 2), y: (y0 + y1) / 2 };
+  return { x: state.workW / 2, y: state.workH / 2 };
 }
 
 const SLOT_DEFS = [
-  { key: "stove", label: "灶位", autoFrom: "kitchen" },
-  { key: "bath", label: "卫生间", autoFrom: "bath" },
-  { key: "bedRoom", label: "主卧", autoFrom: "master" },
-  { key: "mainDoor", label: "入户门", autoFrom: "entry" },
-  { key: "sink", label: "水盆", autoFrom: "", optional: true },
-  { key: "laundry", label: "洗衣机", autoFrom: "", optional: true },
-  { key: "sofa", label: "沙发", autoFrom: "", optional: true },
-  { key: "dining", label: "餐桌", autoFrom: "", optional: true }
+  { key: "stove", label: "灶位" },
+  { key: "bath", label: "卫生间" },
+  { key: "bedRoom", label: "主卧" },
+  { key: "mainDoor", label: "入户门" },
+  { key: "sink", label: "水盆", optional: true },
+  { key: "laundry", label: "洗衣机", optional: true },
+  { key: "sofa", label: "沙发", optional: true },
+  { key: "dining", label: "餐桌", optional: true }
 ];
-
-/** 房间坐标换算到"当前视图"（镜像后 x 会翻转），供判方位与画编号共用。 */
-function viewRooms() {
-  return state.rooms.map((room) => ({
-    ...room,
-    x: state.mirrored ? state.workW - (room.x + room.w) : room.x
-  }));
-}
-
-function roomDirectionAt(room) {
-  return markerDirection(
-    { x: room.x + room.w / 2, y: room.y + room.h / 2 },
-    planCenter(),
-    state.northAngle
-  );
-}
 
 /* ---------------- 绘制 ---------------- */
 
@@ -271,7 +213,6 @@ function draw() {
   }
   const { w: cw, h: ch } = fitCanvas();
   const k = cw / state.workW;
-  const kx = (x) => viewX(x) * k;
 
   ctx.clearRect(0, 0, cw, ch);
 
@@ -621,27 +562,13 @@ function analyzeAndRender(notice) {
   const facts = buildFacts();
   const result = analyzeFengShui({ people, facts });
 
-  // 房间 × 人 的吉凶矩阵：不依赖房间名，认不出名字也会编号
-  const center = planCenter();
-  const roomRows = analyzeRooms(
-    state.rooms.map((room) => ({
-      ...room,
-      x: state.mirrored ? state.workW - (room.x + room.w) : room.x
-    })),
-    center,
-    state.northAngle,
-    result.people
-  );
   const score = scoreHouse({
     issues: result.issues,
-    roomRows,
     people: result.people,
     pointsCount: state.points.length
   });
 
   state.result = result;
-  state.facts = facts;
-  state.roomRows = roomRows;
   state.score = score;
   state.wealth = wealthDirection(facts);
 
@@ -652,30 +579,27 @@ function analyzeAndRender(notice) {
 
 function renderResult(notice) {
   const box = $("result");
-  const { rooms, points, missingCorners } = state;
+  const { points } = state;
   const result = state.result;
 
   if (!result) {
-    box.innerHTML = `<div class="empty">还没有可分析的内容。<br />上传一张户型图，先点四个判定点。</div>`;
+    box.innerHTML = `<div class="empty-text">还没有可分析的内容。<br />上传一张户型图，先点几个判定点。</div>`;
     return;
   }
 
-  const quality = { ok: true, reason: "" };
   const score = state.score;
-  const roomRows = state.roomRows || [];
 
-  // 主文：照大师的口吻讲一遍
+  // 主文：照大师的口吻讲一遍，文案口径跟随「克制 / 师父口吻」切换
   const story = narrate({
     people: result.people,
     points,
     issues: result.issues,
     score,
     wealth: state.wealth,
-    quality,
     footprint: state.footprint,
     bedHead: state.bedHead,
-    structural: state.structural,
-    bedroomAssign: state.bedroomAssign
+    bedroomAssign: state.bedroomAssign,
+    tone: state.tone
   });
 
   const storyHtml = story.blocks
@@ -689,35 +613,10 @@ function renderResult(notice) {
 
   const emptyGuide =
     points.length === 0
-      ? `<div class="empty">先点上面四个格子，再在图上点一下位置，这里就会有结论。</div>`
+      ? `<div class="empty-text">先点上面几个格子，再在图上点一下位置，这里就会有结论。</div>`
       : "";
 
-  /* 依据（专业版）：星名、房间表、形煞明细都在这里，默认收起 */
-  const totalArea = roomRows.reduce((sum, row) => sum + row.area, 0) || 1;
-  const peopleHead = result.people.map((person) => `<th>${esc(person.name)}</th>`).join("");
-
-  const roomTable =
-    roomRows.length && quality.ok
-      ? `<table class="room-table">
-          <thead><tr><th>房间</th><th>方位</th><th>占比</th>${peopleHead}</tr></thead>
-          <tbody>${roomRows
-            .map(
-              (row) => `<tr>
-                <td>${esc(row.name)}${row.labeled ? "" : `<span class="tag">未命名</span>`}</td>
-                <td>${esc(row.directionLabel)}</td>
-                <td>${Math.round((row.area / totalArea) * 100)}%</td>
-                ${row.stars
-                  .map(
-                    (star) =>
-                      `<td><span class="star ${star.kind === "auspicious" ? "good" : "bad"}">${star.star}</span></td>`
-                  )
-                  .join("")}
-              </tr>`
-            )
-            .join("")}</tbody>
-        </table>`
-      : `<p class="say muted">房间切分不可靠（${esc(quality.reason)}），未列出房间方位。</p>`;
-
+  /* 依据（专业版）：星名与形煞明细在这里，默认收起 */
   const starTable = result.people
     .map(
       (person) => `<div class="pro-row">
@@ -739,6 +638,7 @@ function renderResult(notice) {
             <div class="issue-title">${esc(issue.title)}${
               issue.affected.length ? ` · ${esc(issue.affected.join("、"))}` : ""
             }</div>
+            <div class="issue-reason">${esc(pickTone(issue.reason, state.tone))}</div>
             ${issue.remedies
               .map(
                 (remedy) =>
@@ -758,13 +658,12 @@ function renderResult(notice) {
     <details class="pro">
       <summary>依据（专业版）</summary>
       ${score ? `<p class="say muted">评分 ${score.score}：${esc(score.notes.join("　") || "无扣分项")}</p>` : ""}
-      ${roomTable}
       ${starTable}
       ${issueDetail}
     </details>
   `;
 
-  $("footInfo").textContent = `房间 ${rooms.length} · 点位 ${points.length} · 形煞 ${result.issues.length}`;
+  $("footInfo").textContent = `点位 ${points.length} · 形煞 ${result.issues.length}`;
 }
 
 /* ---------------- 常住者 ---------------- */
@@ -793,8 +692,8 @@ function renderPeople() {
           <option value="female"${person.gender === "female" ? " selected" : ""}>女</option>
         </select>
         <input type="number" data-field="birthYear" min="1900" max="2099" value="${person.birthYear || ""}" placeholder="出生年" />
-        ${chip}
         <button class="remove" data-remove="${person.id}" type="button" title="移除">×</button>
+        ${chip}
       </div>`;
     })
     .join("");
@@ -845,13 +744,12 @@ function addPerson() {
 function bind() {
   $("uploadBtn").addEventListener("click", () => $("fileInput").click());
   $("uploadBtn2")?.addEventListener("click", () => $("fileInput").click());
-  $("uploadBtn2")?.addEventListener("click", () => $("fileInput").click());
   $("fileInput").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
       const image = await loadImageFile(file);
-      await recognize(image);
+      await applyImage(image);
     } catch (error) {
       $("status").textContent = error.message;
     }
@@ -955,13 +853,13 @@ function bind() {
   for (const type of ["dragenter", "dragover"]) {
     stage.addEventListener(type, (event) => {
       event.preventDefault();
-      stage.classList.add("dragover");
+      stage.classList.add("drag-over");
     });
   }
   for (const type of ["dragleave", "drop"]) {
     stage.addEventListener(type, (event) => {
       event.preventDefault();
-      stage.classList.remove("dragover");
+      stage.classList.remove("drag-over");
     });
   }
   stage.addEventListener("drop", async (event) => {
@@ -969,7 +867,7 @@ function bind() {
     if (!file) return;
     try {
       const image = await loadImageFile(file);
-      await recognize(image);
+      await applyImage(image);
     } catch (error) {
       $("status").textContent = error.message;
     }
@@ -1021,7 +919,7 @@ function bind() {
   });
 
   $("rerunBtn").addEventListener("click", () => {
-    if (state.image) recognize(state.image);
+    if (state.image) applyImage(state.image);
   });
 
   $("addPersonBtn").addEventListener("click", addPerson);

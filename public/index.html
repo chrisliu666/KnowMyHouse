@@ -4,7 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>我看我家 · KnowMyHouse</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -37,10 +36,6 @@
             <span>截图、渲染图、线稿都行<br />全部在本机处理，不上传任何数据</span>
             <button class="btn-primary" id="uploadBtn" type="button">选择文件</button>
           </div>
-          <div class="progress hidden" id="progress">
-            <div class="progress-bar"><div class="progress-fill"></div></div>
-            <span id="progressText">正在识别…</span>
-          </div>
           <!-- 罗盘拖转提示 -->
           <div class="compass-hint" id="compassHint">拖动罗盘外圈对准图上指北针</div>
         </div>
@@ -71,7 +66,7 @@
             <span class="toggle-track"></span>
             罗盘
           </label>
-          <button class="btn-ghost" id="rerunBtn" type="button">重新识别</button>
+          <button class="btn-ghost" id="rerunBtn" type="button">重新分析</button>
         </div>
       </section>
 
