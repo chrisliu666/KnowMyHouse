@@ -10,6 +10,10 @@ import {
   favorableDirections,
   lifeGua,
   markerDirection,
+  markerMountainInfo,
+  mountainFacing,
+  degreeToMountain,
+  boundaryNote,
   angleBetweenDirections,
   pickTone,
   scoreHouse,
@@ -58,6 +62,8 @@ const state = {
   bedHead: "",
   footprint: null,
   activeSlot: "",
+  pickHistory: [],
+  storyEdits: {},
   css: { w: 0, h: 0 }
 };
 
@@ -205,6 +211,22 @@ function fitCanvas() {
   return { w: cssW, h: cssH, dpr };
 }
 
+function northTextOf(angle) {
+  const m = degreeToMountain(angle);
+  return angle === 0
+    ? `北 = 图纸上方 · ${mountainFacing(m.name)}`
+    : `北偏东 ${Math.round(angle)}° · ${mountainFacing(m.name)}`;
+}
+
+/** 变更标注前存一步快照，供「撤销」回退。 */
+function pushHistory() {
+  state.pickHistory.push({
+    picks: JSON.parse(JSON.stringify(state.picks)),
+    northAngle: state.northAngle
+  });
+  if (state.pickHistory.length > 30) state.pickHistory.shift();
+}
+
 function draw() {
   if (!state.image) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -231,9 +253,7 @@ function draw() {
     if (!pick) continue;
     const x = viewX(pick.x) * k;
     const y = pick.y * k;
-    const direction = directionLabel(
-      markerDirection({ x: viewX(pick.x), y: pick.y }, planCenter(), state.northAngle)
-    );
+    const info = markerMountainInfo({ x: viewX(pick.x), y: pick.y }, planCenter(), state.northAngle);
 
     ctx.beginPath();
     ctx.arc(x, y, 5, 0, Math.PI * 2);
@@ -243,7 +263,7 @@ function draw() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const text = `${slot.label}·${direction}`;
+    const text = `${slot.label}·${info.mountain.name}`;
     ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
     const textWidth = ctx.measureText(text).width;
     const boxX = x + 9;
@@ -359,15 +379,23 @@ function buildFacts() {
   for (const slot of SLOT_DEFS) {
     const pick = state.picks[slot.key];
     if (!pick) continue;
-    const direction = markerDirection(
+    const info = markerMountainInfo(
       { x: viewX(pick.x), y: pick.y },
       planCenter(),
       state.northAngle
     );
+    const direction = info.mountain.direction;
     facts[slot.key] = direction;
     if (slot.key === "stove") facts.kitchen = direction;
     picks[slot.key] = { ...pick, direction };
-    points.push({ type: slot.key, label: slot.label, direction, pick });
+    points.push({
+      type: slot.key,
+      label: slot.label,
+      direction,
+      mountain: info.mountain.name,
+      edge: info.edge,
+      pick
+    });
   }
 
   // 头顶朝哪：人躺下时头顶指的方向（枕头在东就是"东"），与"床在哪儿"分开
@@ -412,7 +440,7 @@ function renderSlots() {
   const directionOfSlot = (slot) => {
     const pick = state.picks[slot.key];
     if (!pick) return "";
-    return markerDirection({ x: viewX(pick.x), y: pick.y }, planCenter(), state.northAngle);
+    return markerMountainInfo({ x: viewX(pick.x), y: pick.y }, planCenter(), state.northAngle);
   };
 
   const bedRow = `<label class="slot">
@@ -428,16 +456,16 @@ function renderSlots() {
 
   box.innerHTML =
     SLOT_DEFS.map((slot) => {
-      const direction = directionOfSlot(slot);
+      const info = directionOfSlot(slot);
       const active = state.activeSlot === slot.key;
       const state_ = !hasImage
         ? "先上传图"
         : active
           ? "点图上位置…"
-          : direction
-            ? directionLabel(direction)
+          : info
+            ? `${info.mountain.name}山${info.edge ? "·交界" : ""}`
             : "未指定";
-      return `<button class="slot-btn${active ? " active" : ""}${direction ? " filled" : ""}" data-slot="${slot.key}" type="button">
+      return `<button class="slot-btn${active ? " active" : ""}${info ? " filled" : ""}" data-slot="${slot.key}" type="button">
         <span class="slot-name">${slot.label}${slot.optional ? "（可选）" : ""}</span>
         <span class="slot-value">${esc(state_)}</span>
       </button>`;
@@ -501,14 +529,14 @@ function renderSlots() {
 
   // 手动兜底：四个方位下拉
   manual.innerHTML = SLOT_DEFS.map((slot) => {
-    const direction = directionOfSlot(slot);
+    const info = directionOfSlot(slot);
     return `<label class="manual-row">
       <span>${slot.label}</span>
       <select data-slot="${slot.key}">
         <option value="">未指定</option>
         ${DIRECTION_ALL.map(
           ([key, label]) =>
-            `<option value="${key}"${direction === key ? " selected" : ""}>${label}</option>`
+            `<option value="${key}"${info && info.mountain.direction === key ? " selected" : ""}>${label}</option>`
         ).join("")}
       </select>
     </label>`;
@@ -517,6 +545,7 @@ function renderSlots() {
   for (const select of manual.querySelectorAll("select")) {
     select.addEventListener("change", () => {
       const key = select.dataset.slot;
+      pushHistory();
       if (select.value === "") {
         state.picks[key] = null;
       } else {
@@ -560,6 +589,7 @@ function updateTips() {
 function analyzeAndRender(notice) {
   const people = (state.people || []).filter((person) => person.birthYear);
   const facts = buildFacts();
+  state.storyEdits = {}; // 标注变了 → 讲评重新生成，丢弃旧的手改
   const result = analyzeFengShui({ people, facts });
 
   const score = scoreHouse({
@@ -604,9 +634,15 @@ function renderResult(notice) {
 
   const storyHtml = story.blocks
     .map(
-      (block) => `<div class="part">
+      (block, bi) => `<div class="part">
         ${block.title ? `<div class="part-title">${esc(block.title)}</div>` : ""}
-        ${block.lines.map((line) => `<p class="say ${line.tone}">${esc(line.text)}</p>`).join("")}
+        ${block.lines
+          .map((line, li) => {
+            const key = `${bi}.${li}`;
+            const text = state.storyEdits[key] ?? line.text;
+            return `<p class="say ${line.tone}" contenteditable="true" data-story-key="${key}">${esc(text)}</p>`;
+          })
+          .join("")}
       </div>`
     )
     .join("");
@@ -655,6 +691,11 @@ function renderResult(notice) {
     ${emptyGuide}
     ${storyHtml}
     <p class="closing">${esc(story.footer)}</p>
+    <div class="story-actions">
+      <button class="btn-ghost small" id="copyStoryBtn" type="button">复制讲评</button>
+      <button class="btn-ghost small" id="exportStoryBtn" type="button">导出 .md</button>
+      <span class="story-hint">文字可直接点开修改</span>
+    </div>
     <details class="pro">
       <summary>依据（专业版）</summary>
       ${score ? `<p class="say muted">评分 ${score.score}：${esc(score.notes.join("　") || "无扣分项")}</p>` : ""}
@@ -662,6 +703,55 @@ function renderResult(notice) {
       ${issueDetail}
     </details>
   `;
+
+  for (const el of box.querySelectorAll("[data-story-key]")) {
+    el.addEventListener("input", () => {
+      state.storyEdits[el.dataset.storyKey] = el.textContent;
+    });
+  }
+
+  const storyPlainText = () =>
+    story.blocks
+      .map((block, bi) => {
+        const head = block.title ? `【${block.title}】\n` : "";
+        const lines = block.lines
+          .map((line, li) => state.storyEdits[`${bi}.${li}`] ?? line.text)
+          .join("\n");
+        return head + lines;
+      })
+      .concat(story.footer)
+      .join("\n\n");
+
+  $("copyStoryBtn")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(storyPlainText());
+      $("copyStoryBtn").textContent = "已复制";
+    } catch {
+      $("copyStoryBtn").textContent = "复制失败";
+    }
+    setTimeout(() => {
+      const btn = $("copyStoryBtn");
+      if (btn) btn.textContent = "复制讲评";
+    }, 1500);
+  });
+
+  $("exportStoryBtn")?.addEventListener("click", () => {
+    const lines = story.blocks.map((block, bi) => {
+      const head = block.title ? `## ${block.title}\n\n` : "";
+      const body = block.lines
+        .map((line, li) => state.storyEdits[`${bi}.${li}`] ?? line.text)
+        .join("\n\n");
+      return head + body;
+    });
+    const md = `# 我看我家 · 讲评\n\n${lines.join("\n\n")}\n\n---\n\n${story.footer}\n\n> 结论仅作传统空间经验参考，不做命运、财富、健康预测。\n`;
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `讲评-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
 
   $("footInfo").textContent = `点位 ${points.length} · 形煞 ${result.issues.length}`;
 }
@@ -810,8 +900,7 @@ function bind() {
       const deltaDeg = ((angle - compassDrag.startAngle) * 180) / Math.PI;
       state.northAngle = ((compassDrag.startNorth + deltaDeg) % 360 + 360) % 360;
       $("northRange").value = String(Math.round(state.northAngle));
-      $("northText").textContent =
-        state.northAngle === 0 ? "北 = 图纸上方" : `北偏东 ${Math.round(state.northAngle)}°`;
+      $("northText").textContent = northTextOf(state.northAngle);
       $("facingSelect").value = String((Math.round(state.northAngle / 45) * 45) % 360);
       draw();
       return;
@@ -835,6 +924,11 @@ function bind() {
     }
   });
 
+  // 罗盘拖转开始时记一步快照，转错了可撤销
+  canvas.addEventListener("pointerdown", () => {
+    if (compassDrag) pushHistory();
+  });
+
   // 点图取点：槽位处于待选状态时，点哪儿取哪儿
   canvas.addEventListener("click", (event) => {
     if (suppressClick) return;
@@ -844,6 +938,7 @@ function bind() {
     const viewx = ((event.clientX - rect.left) * state.workW) / rect.width;
     const x = state.mirrored ? state.workW - viewx : viewx;
     const y = ((event.clientY - rect.top) * state.workH) / rect.height;
+    pushHistory();
     state.picks[state.activeSlot] = { x, y };
     state.activeSlot = "";
     analyzeAndRender();
@@ -891,8 +986,7 @@ function bind() {
   const range = $("northRange");
   range.value = String(state.northAngle);
   const syncNorthText = () => {
-    $("northText").textContent =
-      state.northAngle === 0 ? "北 = 图纸上方" : `北偏东 ${state.northAngle}°`;
+    $("northText").textContent = northTextOf(state.northAngle);
   };
   syncNorthText();
   syncFacing();
@@ -918,8 +1012,23 @@ function bind() {
     draw();
   });
 
+  // 重新分析 = 重跑推算与文案，不动任何标注（此前误调 applyImage 把点位清空了）
   $("rerunBtn").addEventListener("click", () => {
-    if (state.image) applyImage(state.image);
+    if (state.image) analyzeAndRender();
+    else draw();
+  });
+
+  // 撤销：回退一步点位/方位标注（最多 30 步）
+  $("undoBtn")?.addEventListener("click", () => {
+    const prev = state.pickHistory.pop();
+    if (!prev) return;
+    state.picks = prev.picks;
+    state.northAngle = prev.northAngle;
+    $("northRange").value = String(Math.round(state.northAngle));
+    syncNorthText();
+    syncFacing();
+    if (state.image) analyzeAndRender();
+    else draw();
   });
 
   $("addPersonBtn").addEventListener("click", addPerson);

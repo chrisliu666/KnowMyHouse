@@ -943,3 +943,28 @@ body {
   background: var(--rose-bg);
   animation: warmGlow 2s ease-in-out infinite;
 }
+
+/* ---- 讲评编辑与导出 ---- */
+.say[contenteditable="true"] {
+  cursor: text;
+  border-radius: 6px;
+  outline: none;
+  transition: background 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.say[contenteditable="true"]:hover {
+  background: rgba(196, 149, 106, 0.08);
+}
+.say[contenteditable="true"]:focus {
+  background: var(--white);
+  box-shadow: 0 0 0 2px var(--camel) inset;
+}
+.story-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+.story-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+}

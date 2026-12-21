@@ -84,6 +84,78 @@ export function directionLabel(key) {
   return DIRECTION_BY_KEY.get(key)?.label || key;
 }
 
+/* ---------------- 二十四山 ---------------- */
+
+// 廿四山：每山 15°，子山居正北顺时针排布，与罗盘盘面同口径。
+// 八宅吉凶仍按八宫判定不变；廿四山用于精细报点、坐向标注与交界提示。
+export const MOUNTAIN_RING = [
+  { name: "子", center: 0, gua: "坎", direction: "N" },
+  { name: "癸", center: 15, gua: "坎", direction: "N" },
+  { name: "丑", center: 30, gua: "艮", direction: "NE" },
+  { name: "艮", center: 45, gua: "艮", direction: "NE" },
+  { name: "寅", center: 60, gua: "艮", direction: "NE" },
+  { name: "甲", center: 75, gua: "震", direction: "E" },
+  { name: "卯", center: 90, gua: "震", direction: "E" },
+  { name: "乙", center: 105, gua: "震", direction: "E" },
+  { name: "辰", center: 120, gua: "巽", direction: "SE" },
+  { name: "巽", center: 135, gua: "巽", direction: "SE" },
+  { name: "巳", center: 150, gua: "巽", direction: "SE" },
+  { name: "丙", center: 165, gua: "离", direction: "S" },
+  { name: "午", center: 180, gua: "离", direction: "S" },
+  { name: "丁", center: 195, gua: "离", direction: "S" },
+  { name: "未", center: 210, gua: "坤", direction: "SW" },
+  { name: "坤", center: 225, gua: "坤", direction: "SW" },
+  { name: "申", center: 240, gua: "坤", direction: "SW" },
+  { name: "庚", center: 255, gua: "兑", direction: "W" },
+  { name: "酉", center: 270, gua: "兑", direction: "W" },
+  { name: "辛", center: 285, gua: "兑", direction: "W" },
+  { name: "戌", center: 300, gua: "乾", direction: "NW" },
+  { name: "乾", center: 315, gua: "乾", direction: "NW" },
+  { name: "亥", center: 330, gua: "乾", direction: "NW" },
+  { name: "壬", center: 345, gua: "坎", direction: "N" }
+];
+
+export const MOUNTAIN_NAMES = MOUNTAIN_RING.map((m) => m.name);
+
+/** 度数（0=北，顺时针）→ 二十四山。山界在 ±7.5°，跨界处归前一山。 */
+export function degreeToMountain(degree) {
+  const n = ((degree % 360) + 360) % 360;
+  return MOUNTAIN_RING[Math.floor(((n + 7.5) % 360) / 15)];
+}
+
+/** 对山（坐↔向）：索引 +12，子↔午、癸↔丁…… */
+export function oppositeMountain(name) {
+  const idx = MOUNTAIN_RING.findIndex((m) => m.name === name);
+  if (idx < 0) return null;
+  return MOUNTAIN_RING[(idx + 12) % 24];
+}
+
+/** 坐向短语，如「坐癸向丁」。 */
+export function mountainFacing(name) {
+  const opp = oppositeMountain(name);
+  return opp ? `坐${name}向${opp.name}` : "";
+}
+
+/**
+ * 交界提示：距山界或宫界 2.4° 以内返回说明（如「癸/丑山交界」），否则 null。
+ * 宫界（八方分界）会一并标出，因为跨宫吉凶可能翻转。
+ */
+export function boundaryNote(degree) {
+  const n = ((degree % 360) + 360) % 360;
+  const a = degreeToMountain(n - 2.4).name;
+  const b = degreeToMountain(n + 2.4).name;
+  if (a === b) return null;
+  const d1 = degreeToDirection(n - 2.4);
+  const d2 = degreeToDirection(n + 2.4);
+  return d1 !== d2 ? `${a}/${b}山交界（跨${directionLabel(d1)}/${directionLabel(d2)}宫）` : `${a}/${b}山交界`;
+}
+
+/** 某点的廿四山明细：方位角、山名、交界提示。 */
+export function markerMountainInfo(point, center, northAngle = 0) {
+  const bearing = bearingFromCenter(point, center, northAngle);
+  return { bearing, mountain: degreeToMountain(bearing), edge: boundaryNote(bearing) };
+}
+
 /* ---------------- 命卦 ---------------- */
 
 const GUA_BY_NUMBER = { 1: "坎", 2: "坤", 3: "震", 4: "巽", 6: "乾", 7: "兑", 8: "艮", 9: "离" };

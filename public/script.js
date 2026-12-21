@@ -171,7 +171,13 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
       stove: "灶台", sink: "水盆", bedRoom: "主卧", mainDoor: "入户门", bath: "卫生间",
       laundry: "洗衣机", sofa: "沙发", dining: "餐桌"
     }[type] || type;
-    lines.push({ text: `${where}在${directionLabel(point.direction)}。`, tone: "normal" });
+    lines.push({
+      text: `${where}在${directionLabel(point.direction)}${point.mountain ? `（${point.mountain}山）` : ""}。`,
+      tone: "normal"
+    });
+    if (point.edge) {
+      lines.push({ text: `此处${point.edge}，需现场确认。`, tone: "muted" });
+    }
 
     // 床头朝向：是朝向不是位置，只补方向和做法，不再逐人说一遍
     if (type === "bedRoom" && bedHead) {
