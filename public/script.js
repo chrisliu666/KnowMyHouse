@@ -8,7 +8,7 @@
 //
 // 明确不做：不建议"谁睡哪间房"。只描述"这间对这人是加分还是偏耗"，以及不搬房也能做的化解。
 
-import { starAt, directionLabel, pickTone } from "./bagua.js";
+import { starAt, directionLabel, pickTone, ISSUE_WEIGHT } from "./bagua.js";
 
 /* ---------------- 白话词表 ---------------- */
 
@@ -267,6 +267,204 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
     : "整体没什么毛病，保持干净通透就行。";
 
   return { blocks, footer };
+}
+
+/**
+ * 单品问答：客户高频问题按本案吉凶自动套答案。
+ * 联动已标点位：建议方向避开灶/卫等已标位置，提及本案实际情况。
+ * 只谈摆放与空间影响，不做命运预测、不推荐购买。
+ */
+export function buildItemQA(people = [], points = []) {
+  const who = people.map((p) => p.name).join("、") || "常住者";
+  const firstFav = (p) => (p?.favorable || []).map((d) => d.label)[0];
+  const firstBad = (p) => {
+    const list = (p?.unfavorable || []).map((d) => d.label);
+    return list[list.length - 1] || list[0];
+  };
+  const favJoin = people.map((p) => firstFav(p)).filter(Boolean).join("、");
+  const badJoin = people.map((p) => firstBad(p)).filter(Boolean).join("、");
+
+  // 已标点位：建议方向避开这些方位（尤其灶/卫/洗衣机，水火杂物不宜叠加）
+  const takenAt = (types) =>
+    points
+      .filter((p) => types.includes(p.type))
+      .map((p) => directionLabel(p.direction));
+  const stoveDirs = takenAt(["stove"]);
+  const bathDirs = takenAt(["bath", "laundry", "sink"]);
+  const bedDirs = takenAt(["bedRoom"]);
+  const allTaken = [...new Set([...stoveDirs, ...bathDirs, ...bedDirs])];
+  const avoidText = allTaken.length ? `（你已标在${allTaken.join("、")}的位置不要叠加）` : "";
+
+  const items = [
+    {
+      q: "鱼缸放哪？",
+      a: () => {
+        const blocked = [...stoveDirs, ...bathDirs, ...bedDirs]; // 水火不相杂、不叠已标床位
+        const spots = people.map((p) => firstFav(p)).filter(Boolean).filter((d) => !blocked.includes(d));
+        return `水要放在${spots.join("、") || favJoin || "本命吉方"}一带${avoidText}，${who}都受益；${badJoin || "各人凶方"}一带传统上认为不宜见水。卧室床头正上方别放。`;
+      }
+    },
+    {
+      q: "镜子怎么摆？",
+      a: () => {
+        const bedNote = bedDirs.length ? `你标的主卧在${bedDirs.join("、")}，` : "";
+        return `${bedNote}镜子别正对床和入户门；想借力，可以朝${firstFav(people[0]) || "吉方"}一侧反射开阔处。卫生间镜子无妨，保持明亮即可。`;
+      }
+    },
+    {
+      q: "横梁压顶怎么办？",
+      a: () => `横梁下忌压床、灶和常坐处。${bedDirs.length ? `尤其你标的主卧${bedDirs.join("、")}一带先检查有没有梁。` : ""}${firstFav(people[0]) ? `常坐处尽量挪到${firstFav(people[0])}一带` : "常坐处挪开梁下"}；不便挪就用吊顶或柜体遮平，床两侧挂葫芦缓解。`
+    },
+    {
+      q: "绿植放哪？",
+      a: () => `阔叶植物放${favJoin || "采光好的吉方"}一带聚气${avoidText}；${badJoin || "凶方"}一带也可以用植物缓冲。带刺的（仙人掌）别放常坐处。`
+    },
+    {
+      q: "书桌/办公位朝哪？",
+      a: () => `座位朝${firstFav(people[0]) || "吉方"}，背后有实墙最好；${firstBad(people[0]) ? `背对${firstBad(people[0])}或正对门的位置少坐` : "正对门的位置少坐"}。${avoidText}`
+    },
+    {
+      q: "扫地机器人/洗衣机这类常动的电器？",
+      a: () => {
+        const laundryNote = bathDirs.length ? `你已标的${bathDirs.join("、")}一带有水路/卫生间，` : "";
+        return `${laundryNote}常动的电器避开${badJoin || "各人凶方"}，尤其别压在${firstFav(people[0]) || "吉方"}的明财位上；放阳台、北侧或功能区角落为好。`;
+      }
+    },
+    {
+      q: "床头柜/灯有什么讲究？",
+      a: () => `床头两侧对称放柜、暖光灯，别单边空；灯光用暖色，顶灯别正对床心。头顶朝向见「主卧头顶朝哪」一项。${bedDirs.length ? `你标的主卧在${bedDirs.join("、")}，床位摆好后再配灯。` : ""}`
+    },
+    {
+      q: "玄关摆什么？",
+      a: () => `进门先见明亮、整洁为好：常明灯、小盆阔叶植物即可。${firstFav(people[0]) ? `想加强，可在${firstFav(people[0])}方向放聚宝盆或黄水晶` : "不必堆化解物"}；杂物、镜子直对大门要避免。${stoveDirs.length ? `你标的灶在${stoveDirs.join("、")}，进门若直视厨房，加个帘或柜挡一下。` : ""}`
+    }
+  ];
+  return items.map((item) => ({ q: item.q, a: item.a() }));
+}
+
+/**
+ * 改造清单：四档优先级 + 化解物汇总。
+ * 客户真正消化的是"先改哪三件"，不是十段讲评——这里把结论压成可执行清单。
+ *
+ * 四档：now（立刻做）/ soon（建议做）/ optional（可选）/ keep（不用动）
+ * items：全案化解物汇总去重表（物品 · 摆哪 · 干什么）
+ */
+export function buildTodoList({ people = [], points = [], issues = [], wealth = null, score = null, bedHead = "" } = {}) {
+  const now = [];
+  const soon = [];
+  const optional = [];
+  const keep = [];
+
+  // 1. 形煞按权重进档（ISSUE_WEIGHT ≥ 10 立刻，其余建议；都有最优解）
+  for (const issue of issues) {
+    const entry = {
+      title: issue.title,
+      who: (issue.affected || []).join("、") || "全家",
+      action: (issue.remedies || []).find((r) => r.tier === "best")?.text || issue.title
+    };
+    if ((ISSUE_WEIGHT[issue.id] ?? 6) >= 10) now.push(entry);
+    else soon.push(entry);
+  }
+
+  // 2. 点位：有人落绝命/五鬼 → 建议做（立刻档留给人命攸关的形煞与绝命床）；全吉 → 不用动
+  for (const point of points) {
+    const bad = people
+      .map((person) => ({ person, star: starAt(person.trigram, point.direction) }))
+      .filter((x) => x.star && x.star.kind === "inauspicious");
+    const good = people.length > 0 && bad.length === 0;
+    const where = { stove: "灶台", bedRoom: "主卧", mainDoor: "入户门", bath: "卫生间", sink: "水盆", laundry: "洗衣机", sofa: "沙发", dining: "餐桌" }[point.type] || point.label;
+
+    if (point.type === "bedRoom" && bad.some((x) => x.star.star === "绝命")) {
+      now.push({
+        title: `${where}在${directionLabel(point.direction)}（${point.mountain ? point.mountain + "山" : ""}）`,
+        who: bad.map((x) => x.person.name).join("、"),
+        action: POINT_REMEDY.bedRoom
+      });
+    } else if (bad.length > 0) {
+      const remedy = POINT_REMEDY[point.type] || "保持整洁、避开正对即可。";
+      soon.push({
+        title: `${where}在${directionLabel(point.direction)}${point.mountain ? `（${point.mountain}山）` : ""}`,
+        who: bad.map((x) => x.person.name).join("、"),
+        action: remedy.replace("本位", directionLabel(point.direction))
+      });
+    } else if (good) {
+      // 星位虽吉，但该点位挂着形煞（如西北厕）时以形煞为准，不进「不用动」
+      const hasIssue = (RELATED_ISSUE[point.type] || []).some((id) => issues.some((issue) => issue.id === id));
+      if (!hasIssue) {
+        keep.push({
+          title: `${where}在${directionLabel(point.direction)}`,
+          who: "",
+          action: "位置本身没毛病，保持现状。"
+        });
+      }
+    }
+  }
+
+  // 3. 财位与床头朝向 → 可选
+  if (wealth) {
+    optional.push({
+      title: `财位（${directionLabel(wealth)}一带）`,
+      who: "",
+      action: "发财树或其他阔叶植物、聚宝盆，选一样合用的即可；保持明亮，别堆杂物。"
+    });
+  }
+  if (bedHead) {
+    optional.push({
+      title: `床头朝${directionLabel(bedHead)}`,
+      who: "",
+      action: "若睡不安稳，可微调床头避开凶方，朝向吉方一侧。"
+    });
+  }
+
+  // 4. 化解物汇总：扫全部建议文本，按物品归并摆放与用途
+  const ITEM_PATTERNS = [
+    { name: "铜葫芦", re: /铜葫芦|葫芦/ },
+    { name: "避水兽瓶", re: /避水兽瓶/ },
+    { name: "聚宝盆", re: /聚宝盆/ },
+    { name: "青龙牌", re: /青龙牌/ },
+    { name: "屏风 / 玄关柜", re: /屏风|玄关柜/ },
+    { name: "石敢当 / 卦牌", re: /石敢当|卦牌/ },
+    { name: "八卦镜 / 山海镇", re: /八卦镜|山海镇/ },
+    { name: "五帝钱", re: /五帝钱/ },
+    { name: "荷花鲤鱼图", re: /荷花鲤鱼/ },
+    { name: "阔叶植物 / 发财树", re: /阔叶|发财树/ },
+    { name: "黄水晶 / 琉璃元宝", re: /黄水晶|琉璃元宝/ },
+    { name: "白水晶 / 陶土摆件", re: /白水晶|陶土摆件/ },
+    { name: "陶瓷 / 黄玉摆件", re: /陶瓷|黄玉/ },
+    { name: "矮柜 / 吧台 / 高背沙发", re: /矮柜|吧台|高背沙发/ },
+    { name: "木质砧板 / 置物架", re: /木质砧板|置物架/ }
+  ];
+  const itemMap = new Map();
+  const absorb = (text, source) => {
+    for (const { name, re } of ITEM_PATTERNS) {
+      if (!re.test(text)) continue;
+      if (!itemMap.has(name)) itemMap.set(name, { name, where: new Set(), use: new Set() });
+      const item = itemMap.get(name);
+      item.where.add(source);
+      item.use.add(text.replace(/。+$/, "").slice(0, 40));
+    }
+  };
+  for (const issue of issues) {
+    for (const r of issue.remedies || []) absorb(r.text, issue.title);
+  }
+  for (const point of points) {
+    const remedy = POINT_REMEDY[point.type];
+    if (remedy && people.some((p) => starAt(p.trigram, point.direction)?.kind === "inauspicious")) {
+      const where = { stove: "灶位", bedRoom: "主卧", mainDoor: "入户门", bath: "卫生间", sink: "水盆", laundry: "洗衣机", sofa: "沙发", dining: "餐桌" }[point.type] || point.type;
+      absorb(remedy.replace("本位", directionLabel(point.direction)), where);
+    }
+  }
+  const items = [...itemMap.values()].map((item) => ({
+    name: item.name,
+    where: [...item.where].join("、"),
+    use: [...item.use][0] || ""
+  }));
+
+  return {
+    tiers: { now, soon, optional, keep },
+    items,
+    confidence: score?.confidence || "高"
+  };
 }
 
 // 哪些形煞应该挂在哪个点位后面说

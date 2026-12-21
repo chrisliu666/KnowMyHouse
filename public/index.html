@@ -85,12 +85,46 @@
           </details>
         </div>
 
+        <!-- 外局形峦 -->
+        <div class="panel-card">
+          <h3 class="panel-title">外局形峦</h3>
+          <p class="panel-desc">楼外路冲、反弓、天斩、割脚等，选类型后点图上位置</p>
+          <div class="ext-form">
+            <select id="extType">
+              <option value="road_rush">路冲（直路对宅）</option>
+              <option value="counter_bow">反弓（弧路背对）</option>
+              <option value="sky_slash">天斩（两楼夹缝）</option>
+              <option value="cut_foot">割脚（路/水贴楼）</option>
+              <option value="other">其他</option>
+            </select>
+            <input type="text" id="extNote" placeholder="备注，如 小区路直冲阳台" />
+            <button class="btn-ghost small" id="extAddBtn" type="button">点图标注</button>
+          </div>
+          <div class="ext-list" id="extList"></div>
+        </div>
+
         <!-- 常住者 -->
         <div class="panel-card">
           <h3 class="panel-title">常住者</h3>
           <p class="panel-desc">出生年 + 性别用于算命卦，只存本机</p>
           <div class="people" id="peopleList"></div>
           <button class="btn-ghost small" id="addPersonBtn" type="button">＋ 添加常住者</button>
+        </div>
+
+        <!-- 客户档案 -->
+        <div class="panel-card">
+          <h3 class="panel-title">客户档案</h3>
+          <p class="panel-desc">整案存本机浏览器，换机用导出带走</p>
+          <div class="case-save-row">
+            <input type="text" id="caseName" placeholder="客户称呼，如 张先生 302" />
+            <button class="btn-ghost small" id="saveCaseBtn" type="button">保存档案</button>
+          </div>
+          <div class="case-list" id="caseList"></div>
+          <div class="case-io-row">
+            <button class="btn-ghost small" id="exportCaseBtn" type="button">导出 JSON</button>
+            <button class="btn-ghost small" id="importCaseBtn" type="button">导入 JSON</button>
+            <input id="importCaseInput" type="file" accept=".json,application/json" hidden />
+          </div>
         </div>
 
         <!-- 分析 -->

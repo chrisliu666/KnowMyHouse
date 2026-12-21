@@ -295,9 +295,30 @@ const CORNER_MEANING = {
 
 /**
  * 形煞检查器。每条规则只用「结构事实」判断，不依赖图像识别的置信度：
- * 结构事实由用户在点位标注层确认，或从房间关系推导。
+ * 结构事实由用户在标注层确认，或从房间关系推导。
  * reason 可以是静态对象，也可以是 (facts) => 对象，便于按实际方位生成文案。
  */
+const hasExternal = (facts, type) =>
+  Array.isArray(facts.externals) && facts.externals.some((e) => e.type === type);
+const externalNote = (facts, type) =>
+  (facts.externals || []).find((e) => e.type === type)?.note || "";
+/** 外局标注的来冲方位（八方键），落点相对盘心推算。 */
+const externalDir = (facts, type) =>
+  (facts.externals || []).find((e) => e.type === type)?.dir || null;
+/** 来冲方位的读法：西（酉山）。 */
+function externalDirLabel(facts, type) {
+  const dir = externalDir(facts, type);
+  const mountain = (facts.externals || []).find((e) => e.type === type)?.mountain;
+  if (!dir) return "";
+  return mountain ? `${directionLabel(dir)}（${mountain}山）` : directionLabel(dir);
+}
+/** 受冲方判给该方位上落凶星的人；都吉或无从判断则全家都提。 */
+function externalAffected(facts, people, type) {
+  const dir = externalDir(facts, type);
+  if (!dir || !Array.isArray(people) || people.length === 0) return "全家";
+  const hit = people.filter((p) => starAt(p.trigram, dir)?.kind === "inauspicious");
+  return (hit.length ? hit : people).map((p) => p.name);
+}
 export const SHA_RULES = [
   {
     id: "bath_nw",
@@ -459,6 +480,102 @@ export const SHA_RULES = [
       { tier: "best", text: "在能看到尖角的阳台或窗口放八卦镜或山海镇，正对尖角；实际看不到时不必放" },
       { tier: "alt", text: "不便摆放时，可用纱帘或阔叶绿植遮挡直视尖角的视线" }
     ]
+  },
+  // ---- 外局形峦：由用户在图外标注（路冲/反弓/天斩/割脚/其他） ----
+  {
+    id: "ext_road_rush",
+    title: "路冲",
+    when: (facts) => hasExternal(facts, "road_rush"),
+    affected: (facts) => externalAffected(facts, null, "road_rush") || "全家",
+    reason: (facts) => {
+      const note = externalNote(facts, "road_rush");
+      const dirText = externalDirLabel(facts, "road_rush");
+      const from = dirText ? `来冲方位在${dirText}` : "直路正对本宅";
+      return {
+        traditional: `路直冲宅为「路冲」，${from}${note ? `（${note}）` : ""}，传统上认为宜在受冲一侧化解。`,
+        measured: `门外或窗外正对直路，${from}${note ? `（${note}）` : ""}，实际使用上噪音、车灯与视线直冲都更明显。`
+      };
+    },
+    remedies: [
+      { tier: "best", text: "受冲一侧放石敢当或高大阔叶绿植，缓冲直冲视线" },
+      { tier: "alt", text: "门窗加装厚帘或贴磨砂膜，减少直视" }
+    ]
+  },
+  {
+    id: "ext_counter_bow",
+    title: "反弓",
+    when: (facts) => hasExternal(facts, "counter_bow"),
+    affected: (facts) => externalAffected(facts, null, "counter_bow") || "全家",
+    reason: (facts) => {
+      const note = externalNote(facts, "counter_bow");
+      const dirText = externalDirLabel(facts, "counter_bow");
+      const from = dirText ? `弓背朝向${dirText}` : "弧形背对本宅";
+      return {
+        traditional: `道路或水体呈反弓状背向本宅，${from}${note ? `（${note}）` : ""}，传统称「反弓煞」，认为气被带走、不聚。`,
+        measured: `窗外道路或河道呈弧形背对本宅，${from}${note ? `（${note}）` : ""}，视野开阔但缺环抱感。`
+      };
+    },
+    remedies: [
+      { tier: "best", text: "反弓一侧放石敢当或阔叶植物，或以矮柜、绿植形成环抱" },
+      { tier: "alt", text: "该侧窗帘常拉，弱化开阔背反的视线" }
+    ]
+  },
+  {
+    id: "ext_sky_slash",
+    title: "天斩",
+    when: (facts) => hasExternal(facts, "sky_slash"),
+    affected: (facts) => externalAffected(facts, null, "sky_slash") || "全家",
+    reason: (facts) => {
+      const note = externalNote(facts, "sky_slash");
+      const dirText = externalDirLabel(facts, "sky_slash");
+      const from = dirText ? `夹缝正对${dirText}` : "夹缝正对本宅";
+      return {
+        traditional: `两楼夹缝正对本宅为「天斩煞」，${from}${note ? `（${note}）` : ""}，传统上认为风压与气场直切，宜遮挡。`,
+        measured: `两栋楼之间的狭长缝隙正对窗户，${from}${note ? `（${note}）` : ""}，这里风压和穿堂风往往更明显。`
+      };
+    },
+    remedies: [
+      { tier: "best", text: "正对夹缝的窗口放八卦镜或山海镇，或摆高大阔叶植物遮挡" },
+      { tier: "alt", text: "该窗用厚帘遮挡，日常少开正对夹缝的一扇" }
+    ]
+  },
+  {
+    id: "ext_cut_foot",
+    title: "割脚",
+    when: (facts) => hasExternal(facts, "cut_foot"),
+    affected: (facts) => externalAffected(facts, null, "cut_foot") || "全家",
+    reason: (facts) => {
+      const note = externalNote(facts, "cut_foot");
+      const dirText = externalDirLabel(facts, "cut_foot");
+      const from = dirText ? `贴楼一侧在${dirText}` : "紧贴楼身";
+      return {
+        traditional: `道路或水体贴近楼身擦过为「割脚」，${from}${note ? `（${note}）` : ""}，传统上认为根基受扰。`,
+        measured: `道路或水体贴楼太近，${from}${note ? `（${note}）` : ""}，低层住户的噪音、震动和隐私都会受影响。`
+      };
+    },
+    remedies: [
+      { tier: "best", text: "贴楼一侧加种绿植或设矮围栏形成缓冲；低层建议加装隔音帘" },
+      { tier: "alt", text: "该侧摆放厚重柜体或屏风，弱化贴身压迫感" }
+    ]
+  },
+  {
+    id: "ext_other",
+    title: "其他外局",
+    when: (facts) => hasExternal(facts, "other"),
+    affected: (facts) => externalAffected(facts, null, "other") || "全家",
+    reason: (facts) => {
+      const note = externalNote(facts, "other");
+      const dirText = externalDirLabel(facts, "other");
+      const where = dirText ? `位于${dirText}方向` : "见图上标注";
+      return {
+        traditional: `外局有一处需要注意：${note || "见图上标注"}，${where}。传统上认为外局先于内局，宜先缓解外患再调内景。`,
+        measured: `图上标注了一处外局情况：${note || "见标注"}，${where}。是否需要处理以现场实际感受为准。`
+      };
+    },
+    remedies: [
+      { tier: "best", text: "以绿植、帘幕或屏风缓冲该方向的直视与压迫" },
+      { tier: "alt", text: "现场确认实际影响程度，必要时再做处理" }
+    ]
   }
 ];
 
@@ -529,8 +646,11 @@ export function analyzeFengShui(input = {}) {
       hit = false;
     }
     if (!hit) continue;
-    const affectedSpec = rule.affected(facts);
-    const affectedNames = resolveAffected(affectedSpec, people);
+    const affectedSpec = rule.affected(facts, people);
+    // affected 可以返回角色串（"男主"），也可以直接返回人名数组（外局按凶方点名）
+    const affectedNames = Array.isArray(affectedSpec)
+      ? affectedSpec
+      : resolveAffected(affectedSpec, people);
     issues.push({
       id: rule.id,
       title: rule.title,
@@ -618,7 +738,7 @@ export function angleBetweenDirections(a, b) {
 /* ---------------- 整体评分 ---------------- */
 
 // 形煞的扣分权重：西北厕、火烧天门这类结构性问题扣得重
-const ISSUE_WEIGHT = {
+export const ISSUE_WEIGHT = {
   bath_nw: 14,
   bath_sw: 10,
   kitchen_nw: 9,
@@ -629,7 +749,12 @@ const ISSUE_WEIGHT = {
   stove_same_as_door: 6,
   sofa_no_back: 5,
   corner_missing: 6,
-  sharp_corner_visible: 4
+  sharp_corner_visible: 4,
+  ext_road_rush: 10,
+  ext_counter_bow: 8,
+  ext_sky_slash: 8,
+  ext_cut_foot: 6,
+  ext_other: 5
 };
 
 /**

@@ -968,3 +968,156 @@ body {
   font-size: 0.78rem;
   color: var(--muted);
 }
+
+/* ---- 客户档案 ---- */
+.case-save-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.case-save-row input {
+  flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--line);
+  border-radius: 8px; font-size: 0.86rem; background: var(--white); color: var(--ink);
+}
+.case-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.case-row {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  border: 1px solid var(--line-light); border-radius: 8px; background: var(--white);
+}
+.case-row.active { border-color: var(--camel); background: var(--sage-bg); }
+.case-name { flex: 1; font-size: 0.85rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.case-date { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
+.case-io-row { display: flex; gap: 8px; }
+
+/* ---- 改造清单 ---- */
+.todo { margin: 14px 0 4px; border: 1px solid var(--line-light); border-radius: var(--radius); padding: 10px 12px; background: var(--white); }
+.todo summary { font-weight: 700; cursor: pointer; font-size: 0.92rem; }
+.tier { margin-top: 10px; }
+.tier-head { font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; margin-bottom: 6px; }
+.tier-now .tier-head { color: var(--terracotta); }
+.tier-soon .tier-head { color: var(--camel-dark); }
+.tier-optional .tier-head { color: var(--sage); }
+.tier-keep .tier-head { color: var(--muted); }
+.tier-item { padding: 6px 8px; border-left: 3px solid var(--line); margin-bottom: 4px; background: var(--ivory); border-radius: 0 8px 8px 0; font-size: 0.84rem; }
+.tier-now .tier-item { border-left-color: var(--terracotta); }
+.tier-soon .tier-item { border-left-color: var(--camel); }
+.tier-optional .tier-item { border-left-color: var(--sage); }
+.tier-keep .tier-item { border-left-color: var(--line); }
+.tier-who { font-size: 0.76rem; color: var(--muted); font-weight: 400; }
+.tier-act { color: var(--espresso-soft); margin-top: 2px; line-height: 1.5; }
+.item-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.item-table th, .item-table td { border: 1px solid var(--line-light); padding: 5px 8px; text-align: left; vertical-align: top; }
+.item-table th { background: var(--parchment); font-weight: 600; }
+
+/* ---- 外局形峦 ---- */
+.ext-form { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ext-form select, .ext-form input {
+  padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px;
+  font-size: 0.82rem; background: var(--white); color: var(--ink);
+}
+.ext-form select { flex: 1 1 45%; }
+.ext-form input { flex: 1 1 45%; min-width: 0; }
+.ext-list { display: flex; flex-direction: column; gap: 6px; }
+.ext-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border: 1px solid var(--line-light); border-radius: 8px; background: var(--white);
+}
+.ext-tag {
+  font-size: 0.72rem; font-weight: 700; color: #5b21b6;
+  background: rgba(124, 58, 237, 0.1); padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+}
+.ext-note { flex: 1; font-size: 0.82rem; color: var(--espresso-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 方案对比 ---- */
+.plan-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 4px; }
+.plan-card { border: 1px solid var(--line-light); border-radius: var(--radius); padding: 10px 12px; background: var(--white); font-size: 0.82rem; }
+.plan-card.empty { opacity: 0.55; }
+.plan-title { font-weight: 700; margin-bottom: 4px; }
+.plan-score { color: var(--camel-dark); font-weight: 600; margin-bottom: 4px; }
+.plan-line { color: var(--espresso-soft); line-height: 1.5; margin-top: 2px; }
+
+/* ---- 单品问答 ---- */
+.qa-item { padding: 8px 0; border-bottom: 1px dashed var(--line-light); }
+.qa-item:last-child { border-bottom: none; }
+.qa-q { font-weight: 700; font-size: 0.86rem; margin-bottom: 3px; }
+.qa-a { font-size: 0.83rem; color: var(--espresso-soft); line-height: 1.65; }
+
+/* ============ 响应式：六件套组件（追加，不动上面旧断点） ============ */
+@media (max-width: 960px) {
+  .plan-compare { grid-template-columns: 1fr 1fr; }
+  .story-actions { flex-wrap: wrap; }
+  .todo { margin-top: 12px; }
+  .item-table { display: block; overflow-x: auto; white-space: nowrap; }
+  .item-table td { white-space: normal; min-width: 90px; }
+}
+
+@media (max-width: 560px) {
+  /* 顶部与控件 */
+  .masthead-actions { flex-wrap: wrap; }
+  .control-group { flex: 1 1 100%; }
+  .ctl-select { flex: 1; }
+  .ctl-range-wrap { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+  .control-strip .btn-ghost { flex: 1 1 40%; justify-content: center; text-align: center; }
+
+  /* 讲评操作条：按钮换行不溢出 */
+  .story-actions { gap: 6px; }
+  .story-actions .btn-ghost,
+  .story-actions .btn-primary { flex: 1 1 42%; justify-content: center; }
+  .story-hint { flex: 1 1 100%; }
+
+  /* 方案对比改单列 */
+  .plan-compare { grid-template-columns: 1fr; }
+
+  /* 档案行 */
+  .case-save-row { flex-wrap: wrap; }
+  .case-save-row input { flex: 1 1 100%; }
+  .case-row { flex-wrap: wrap; }
+  .case-name { flex: 1 1 60%; }
+  .case-date { flex: 1 1 100%; order: 3; }
+
+  /* 外局表单全宽 */
+  .ext-form select, .ext-form input, .ext-form .btn-ghost { flex: 1 1 100%; }
+  .ext-row { flex-wrap: wrap; }
+
+  /* 化解物表横向滚动 */
+  .item-table { display: block; overflow-x: auto; }
+
+  /* 交付清单字号 */
+  .tier-item { font-size: 0.88rem; padding: 8px 10px; }
+  .qa-q { font-size: 0.92rem; }
+  .qa-a { font-size: 0.88rem; }
+  .slot-btn { padding: 10px 8px; }
+}
+
+/* 移动端触控目标 ≥ 40px */
+@media (max-width: 560px) {
+  .btn-ghost, .btn-primary, .chip {
+    min-height: 40px;
+  }
+  .btn-ghost.small, .btn-primary.small {
+    min-height: 36px;
+  }
+  .person .remove {
+    min-width: 36px;
+    min-height: 36px;
+    line-height: 1;
+    font-size: 1.15rem;
+  }
+  .ext-row .btn-ghost, .case-row .btn-ghost {
+    min-height: 36px;
+  }
+  input, select {
+    min-height: 40px;
+    font-size: 16px; /* 防 iOS 聚焦自动放大 */
+  }
+  .ctl-range {
+    height: 28px;
+  }
+  .ctl-range-wrap input[type="range"] {
+    min-height: 28px;
+  }
+  .struct-check input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  .manual-row select, .slot select {
+    min-height: 40px;
+    font-size: 16px;
+  }
+}

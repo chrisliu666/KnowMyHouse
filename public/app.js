@@ -20,8 +20,9 @@ import {
   starMap,
   wealthDirection
 } from "./bagua.js";
-import { narrate } from "./script.js";
+import { narrate, buildTodoList, buildItemQA } from "./script.js";
 import { analyzeFootprint } from "./footprint.js";
+import { listCases, getCase, putCase, deleteCase } from "./store.js";
 
 const WORK_MAX_SIDE = 1400;
 const STORAGE_KEY = "knowmyhouse-v1";
@@ -64,6 +65,9 @@ const state = {
   activeSlot: "",
   pickHistory: [],
   storyEdits: {},
+  externals: [],
+  pendingExternal: null,
+  scenarios: { A: null, B: null },
   css: { w: 0, h: 0 }
 };
 
@@ -135,7 +139,7 @@ function loadImageFile(file) {
 
 /* ---------------- 载入户型图 ---------------- */
 
-function applyImage(image) {
+function applyImage(image, restore = null) {
   state.image = image;
   $("dropHint").classList.add("hidden");
   $("status").textContent = `${image.naturalWidth}×${image.naturalHeight}`;
@@ -143,12 +147,32 @@ function applyImage(image) {
   const work = boxDownscale(image, WORK_MAX_SIDE);
   state.workW = work.width;
   state.workH = work.height;
-  state.points = [];
-  state.picks = { stove: null, bath: null, bedRoom: null, mainDoor: null, sink: null, laundry: null, sofa: null, dining: null };
-  state.structural = { bathDoorFacesBed: false, bedroomDoorFacesMainDoor: false, sofaNoBack: false, sharpCornerVisible: false };
-  state.bedroomAssign = { secondary1: "", secondary2: "" };
-  state.bedHead = "";
-  state.activeSlot = "";
+  state.footprint = null;
+
+  if (restore) {
+    // 从档案恢复：标注原样回来，不重置
+    state.picks = { ...EMPTY_PICKS(), ...restore.picks };
+    state.structural = { ...EMPTY_STRUCT(), ...restore.structural };
+    state.bedroomAssign = { ...EMPTY_ASSIGN(), ...restore.bedroomAssign };
+    state.bedHead = restore.bedHead || "";
+    state.northAngle = Number.isFinite(restore.northAngle) ? restore.northAngle : 0;
+    state.mirrored = Boolean(restore.mirrored);
+    state.tone = restore.tone === "traditional" ? "traditional" : "measured";
+    state.people = Array.isArray(restore.people) ? restore.people : [];
+    state.externals = Array.isArray(restore.externals) ? restore.externals : [];
+    state.scenarios = restore.scenarios || { A: null, B: null };
+    state.storyEdits = restore.storyEdits || {};
+  } else {
+    state.points = [];
+    state.picks = EMPTY_PICKS();
+    state.structural = EMPTY_STRUCT();
+    state.bedroomAssign = EMPTY_ASSIGN();
+    state.bedHead = "";
+    state.activeSlot = "";
+    state.externals = [];
+    state.scenarios = { A: null, B: null };
+    state.storyEdits = {};
+  }
 
   // 建筑外轮廓：盘心 / 方正 / 缺角（纯 JS，零依赖）
   try {
@@ -157,9 +181,20 @@ function applyImage(image) {
     state.footprint = null;
   }
 
+  renderPeople();
+  renderExternals();
   draw();
-  analyzeAndRender();
+  analyzeAndRender(null, restore ? { keepEdits: true } : {});
 }
+
+const EMPTY_PICKS = () => ({
+  stove: null, bath: null, bedRoom: null, mainDoor: null,
+  sink: null, laundry: null, sofa: null, dining: null
+});
+const EMPTY_STRUCT = () => ({
+  bathDoorFacesBed: false, bedroomDoorFacesMainDoor: false, sofaNoBack: false, sharpCornerVisible: false
+});
+const EMPTY_ASSIGN = () => ({ secondary1: "", secondary2: "" });
 
 /* ---------------- 方位换算（镜像感知） ---------------- */
 
@@ -222,6 +257,7 @@ function northTextOf(angle) {
 function pushHistory() {
   state.pickHistory.push({
     picks: JSON.parse(JSON.stringify(state.picks)),
+    externals: JSON.parse(JSON.stringify(state.externals)),
     northAngle: state.northAngle
   });
   if (state.pickHistory.length > 30) state.pickHistory.shift();
@@ -276,6 +312,34 @@ function draw() {
     ctx.fillStyle = "#8a3410";
     ctx.textAlign = "left";
     ctx.fillText(text, boxX + 5, boxY + 12.5);
+  }
+
+  // 外局形峦标注：紫色三角标 + 标签名
+  for (const item of state.externals) {
+    const x = viewX(item.x) * k;
+    const y = item.y * k;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 7);
+    ctx.lineTo(x + 7, y + 6);
+    ctx.lineTo(x - 7, y + 6);
+    ctx.closePath();
+    ctx.fillStyle = "#7c3aed";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const text = EXT_LABELS[item.type] || item.type;
+    ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
+    const textWidth = ctx.measureText(text).width;
+    ctx.fillStyle = "rgba(255,255,255,0.94)";
+    ctx.fillRect(x + 10, y - 18, textWidth + 10, 17);
+    ctx.strokeStyle = "rgba(124,58,237,0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 10, y - 18, textWidth + 10, 17);
+    ctx.fillStyle = "#5b21b6";
+    ctx.textAlign = "left";
+    ctx.fillText(text, x + 15, y - 5.5);
   }
 
   // 正在等待点选时给个提示
@@ -416,6 +480,16 @@ function buildFacts() {
   if (struct.bedroomDoorFacesMainDoor) facts.bedroomDoorFacesMainDoor = true;
   if (struct.sofaNoBack) facts.sofaNoBack = true;
   if (struct.sharpCornerVisible) facts.sharpCornerVisible = true;
+
+  // 外局形峦标注（路冲/反弓/天斩/割脚/其他），落点方位一并参与判定
+  if (state.externals.length) {
+    facts.externals = state.externals.map((e) => ({
+      type: e.type,
+      note: e.note,
+      dir: e.dir,
+      mountain: e.mountain
+    }));
+  }
 
   // 次卧归属：谁住哪间，用于定向建议
   if (state.bedroomAssign) {
@@ -586,10 +660,46 @@ function updateTips() {
 
 
 
-function analyzeAndRender(notice) {
+/* ---------------- 外局形峦标注 ---------------- */
+
+const EXT_LABELS = {
+  road_rush: "路冲",
+  counter_bow: "反弓",
+  sky_slash: "天斩",
+  cut_foot: "割脚",
+  other: "其他"
+};
+
+function renderExternals() {
+  const box = $("extList");
+  if (!box) return;
+  if (state.externals.length === 0) {
+    box.innerHTML = `<p class="tips">还没有外局标注。</p>`;
+    return;
+  }
+  box.innerHTML = state.externals
+    .map(
+      (item, i) => `<div class="ext-row">
+        <span class="ext-tag">${EXT_LABELS[item.type] || item.type}</span>
+        <span class="ext-note">${item.mountain ? `来向${item.mountain}山 · ` : ""}${esc(item.note || "—")}</span>
+        <button class="btn-ghost small" data-ext-del="${i}" type="button">×</button>
+      </div>`
+    )
+    .join("");
+  for (const btn of box.querySelectorAll("[data-ext-del]")) {
+    btn.addEventListener("click", () => {
+      pushHistory();
+      state.externals.splice(Number(btn.dataset.extDel), 1);
+      renderExternals();
+      analyzeAndRender();
+    });
+  }
+}
+
+function analyzeAndRender(notice, { keepEdits = false } = {}) {
   const people = (state.people || []).filter((person) => person.birthYear);
   const facts = buildFacts();
-  state.storyEdits = {}; // 标注变了 → 讲评重新生成，丢弃旧的手改
+  if (!keepEdits) state.storyEdits = {}; // 标注变了 → 讲评重新生成，丢弃旧的手改
   const result = analyzeFengShui({ people, facts });
 
   const score = scoreHouse({
@@ -652,6 +762,91 @@ function renderResult(notice) {
       ? `<div class="empty-text">先点上面几个格子，再在图上点一下位置，这里就会有结论。</div>`
       : "";
 
+  /* 改造清单：四档优先级 + 化解物汇总（客户真正带走的东西） */  const todo = buildTodoList({
+    people: result.people,
+    points,
+    issues: result.issues,
+    wealth: state.wealth,
+    score,
+    bedHead: state.bedHead
+  });
+  /* 方案对比：甲/乙案快照并排看评分与形煞差异 */
+  const snapshot = {
+    score: score?.score ?? null,
+    grade: score?.grade || "",
+    issues: result.issues.map((i) => i.title),
+    points: points.map((p) => `${p.label}·${p.mountain || directionLabel(p.direction)}`),
+    savedAt: Date.now()
+  };
+  const scenarioCard = (label, s) =>
+    s
+      ? `<div class="plan-card">
+          <div class="plan-title">${label}</div>
+          <div class="plan-score">${s.score ?? "—"} 分 · ${esc(s.grade)}</div>
+          <div class="plan-line">形煞：${s.issues.length ? esc(s.issues.join("、")) : "无"}</div>
+          <div class="plan-line">点位：${s.points.length ? esc(s.points.join("、")) : "无"}</div>
+        </div>`
+      : `<div class="plan-card empty"><div class="plan-title">${label}</div><div class="plan-line">未存</div></div>`;
+  const scenarioHtml =
+    state.scenarios.A || state.scenarios.B
+      ? `<div class="plan-compare">${scenarioCard("甲案", state.scenarios.A)}${scenarioCard("乙案", state.scenarios.B)}</div>`
+      : "";
+
+  const saveScenario = (key) => {
+    state.scenarios[key] = snapshot;
+    renderResult(`已存${key === "A" ? "甲" : "乙"}案。`);
+  };
+
+  const tierRow = (label, cls, list) =>
+    list.length === 0
+      ? ""
+      : `<div class="tier tier-${cls}">
+        <div class="tier-head">${label} · ${list.length}</div>
+        ${list
+          .map(
+            (item) => `<div class="tier-item">
+            <b>${esc(item.title)}</b>${item.who ? ` <span class="tier-who">${esc(item.who)}</span>` : ""}
+            <div class="tier-act">${esc(item.action)}</div>
+          </div>`
+          )
+          .join("")}
+      </div>`;
+  const todoHtml = `
+    <details class="todo" open>
+      <summary>改造清单</summary>
+      ${tierRow("立刻做", "now", todo.tiers.now)}
+      ${tierRow("建议做", "soon", todo.tiers.soon)}
+      ${tierRow("可选", "optional", todo.tiers.optional)}
+      ${tierRow("不用动", "keep", todo.tiers.keep)}
+      ${
+        todo.items.length
+          ? `<div class="tier tier-items">
+              <div class="tier-head">化解物汇总</div>
+              <table class="item-table">
+                <thead><tr><th>物品</th><th>用在哪</th><th>做法</th></tr></thead>
+                <tbody>${todo.items
+                  .map((item) => `<tr><td>${esc(item.name)}</td><td>${esc(item.where)}</td><td>${esc(item.use)}</td></tr>`)
+                  .join("")}</tbody>
+              </table>
+            </div>`
+          : ""
+      }
+    </details>`;
+
+  /* 单品问答：高频物件按本案吉凶自动套，联动已标点位 */
+  const qa = buildItemQA(result.people, points);
+  const qaHtml = `
+    <details class="todo">
+      <summary>单品问答</summary>
+      ${qa
+        .map(
+          (item) => `<div class="qa-item">
+            <div class="qa-q">${esc(item.q)}</div>
+            <div class="qa-a">${esc(item.a)}</div>
+          </div>`
+        )
+        .join("")}
+    </details>`;
   /* 依据（专业版）：星名与形煞明细在这里，默认收起 */
   const starTable = result.people
     .map(
@@ -691,11 +886,18 @@ function renderResult(notice) {
     ${emptyGuide}
     ${storyHtml}
     <p class="closing">${esc(story.footer)}</p>
+    ${todoHtml}
+    ${qaHtml}
     <div class="story-actions">
       <button class="btn-ghost small" id="copyStoryBtn" type="button">复制讲评</button>
       <button class="btn-ghost small" id="exportStoryBtn" type="button">导出 .md</button>
+      <button class="btn-ghost small" id="exportPngBtn" type="button">导出标注图</button>
+      <button class="btn-primary small" id="exportHtmlBtn" type="button">导出成品</button>
+      <button class="btn-ghost small" id="savePlanABtn" type="button">存甲案</button>
+      <button class="btn-ghost small" id="savePlanBBtn" type="button">存乙案</button>
       <span class="story-hint">文字可直接点开修改</span>
     </div>
+    ${scenarioHtml}
     <details class="pro">
       <summary>依据（专业版）</summary>
       ${score ? `<p class="say muted">评分 ${score.score}：${esc(score.notes.join("　") || "无扣分项")}</p>` : ""}
@@ -709,6 +911,9 @@ function renderResult(notice) {
       state.storyEdits[el.dataset.storyKey] = el.textContent;
     });
   }
+
+  $("savePlanABtn")?.addEventListener("click", () => saveScenario("A"));
+  $("savePlanBBtn")?.addEventListener("click", () => saveScenario("B"));
 
   const storyPlainText = () =>
     story.blocks
@@ -743,12 +948,87 @@ function renderResult(notice) {
         .join("\n\n");
       return head + body;
     });
-    const md = `# 我看我家 · 讲评\n\n${lines.join("\n\n")}\n\n---\n\n${story.footer}\n\n> 结论仅作传统空间经验参考，不做命运、财富、健康预测。\n`;
+    const tierMd = (label, list) =>
+      list.length ? `\n\n## ${label}\n\n${list.map((i) => `- **${i.title}**${i.who ? `（${i.who}）` : ""}：${i.action}`).join("\n")}` : "";
+    const itemsMd = todo.items.length
+      ? `\n\n## 化解物汇总\n\n| 物品 | 用在哪 | 做法 |\n|---|---|---|\n${todo.items.map((i) => `| ${i.name} | ${i.where} | ${i.use} |`).join("\n")}`
+      : "";
+    const md = `# 我看我家 · 讲评\n\n${lines.join("\n\n")}\n\n---\n\n${story.footer}${tierMd("立刻做", todo.tiers.now)}${tierMd("建议做", todo.tiers.soon)}${tierMd("可选", todo.tiers.optional)}${tierMd("不用动", todo.tiers.keep)}${itemsMd}\n\n> 结论仅作传统空间经验参考，不做命运、财富、健康预测。\n`;
     const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = `讲评-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  /* 成品图：整块画布（底图 + 图钉 + 罗盘）烤成 PNG，客户拿去对图 */
+  const exportPng = () => {
+    const url = canvas.toDataURL("image/png");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `标注图-${($("caseName")?.value || "户型").trim() || "户型"}-${new Date().toISOString().slice(0, 10)}.png`;
+    a.click();
+  };
+  $("exportPngBtn")?.addEventListener("click", exportPng);
+
+  /* 交付成品：单文件 HTML，图 + 讲评 + 清单 + 签名栏，手机可开可打印 */
+  $("exportHtmlBtn")?.addEventListener("click", () => {
+    const planPng = state.image ? canvas.toDataURL("image/png") : "";
+    const storyText = story.blocks
+      .map((block, bi) => {
+        const head = block.title ? `<h3>${esc(block.title)}</h3>` : "";
+        const body = block.lines
+          .map((line, li) => `<p class="${line.tone}">${esc(state.storyEdits[`${bi}.${li}`] ?? line.text)}</p>`)
+          .join("");
+        return head + body;
+      })
+      .join("");
+    const tierHtml = (label, cls, list) =>
+      list.length
+        ? `<h3 class="t-${cls}">${label}（${list.length}）</h3><ul>${list
+            .map((i) => `<li><b>${esc(i.title)}</b>${i.who ? ` <small>${esc(i.who)}</small>` : ""} — ${esc(i.action)}</li>`)
+            .join("")}</ul>`
+        : "";
+    const itemsHtml = todo.items.length
+      ? `<h3>化解物汇总</h3><table><tr><th>物品</th><th>用在哪</th><th>做法</th></tr>${todo.items
+          .map((i) => `<tr><td>${esc(i.name)}</td><td>${esc(i.where)}</td><td>${esc(i.use)}</td></tr>`)
+          .join("")}</table>`
+      : "";
+    const clientName = ($("caseName")?.value || "").trim() || "（客户）";
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我看我家 · ${esc(clientName)} · 讲评</title>
+<style>
+body{font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;color:#2C1810;background:#FDFAF5;margin:0;padding:24px;max-width:760px;margin:auto;line-height:1.75}
+h1{font-family:"Noto Serif SC",serif;font-size:1.5rem;margin:0 0 4px}h2{font-size:1.05rem;border-bottom:2px solid #E5D5C0;padding-bottom:6px;margin:26px 0 10px}
+h3{font-size:0.98rem;margin:16px 0 6px}.meta{color:#8D7B6E;font-size:0.86rem;margin-bottom:18px}
+img{width:100%;border:1px solid #D4C4B0;border-radius:12px;margin:10px 0}
+p{margin:6px 0}.good{color:#5C6E4E;font-weight:500}.bad{color:#B8705A;font-weight:500}.muted{color:#8D7B6E;font-size:0.88rem}
+ul{padding-left:1.2em}li{margin:6px 0}small{color:#8D7B6E}
+table{width:100%;border-collapse:collapse;font-size:0.88rem}th,td{border:1px solid #E8DDD0;padding:6px 9px;text-align:left}th{background:#F7F0E6}
+.t-now{color:#B8705A}.t-soon{color:#A67B5B}.t-optional{color:#8A9A7B}.t-keep{color:#8D7B6E}
+.sign{margin-top:34px;border-top:1px solid #D4C4B0;padding-top:16px;font-size:0.9rem;color:#5D4037}
+.foot{margin-top:22px;font-size:0.8rem;color:#8D7B6E}
+@media print{body{background:#fff;padding:10px}}
+</style></head><body>
+<h1>我看我家 · 软装与布局讲评</h1>
+<div class="meta">客户：${esc(clientName)}　日期：${new Date().toLocaleDateString("zh-CN")}　口径：${state.tone === "traditional" ? "师父口吻" : "克制"}</div>
+${planPng ? `<h2>标注图</h2><img src="${planPng}" alt="标注图">` : ""}
+<h2>讲评</h2>${storyText || "<p>（无）</p>"}
+<p><b>${esc(story.footer)}</b></p>
+<h2>改造清单</h2>
+${tierHtml("立刻做", "now", todo.tiers.now)}${tierHtml("建议做", "soon", todo.tiers.soon)}${tierHtml("可选", "optional", todo.tiers.optional)}${tierHtml("不用动", "keep", todo.tiers.keep)}
+${itemsHtml}
+<div class="sign">讲解人：______________　日期：______________<br>备注（现场确认）：</div>
+<div class="foot">由 我看我家 · KnowMyHouse 生成 · 结论仅作传统空间经验参考，不做命运、财富、健康预测。</div>
+</body></html>`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `交付-${clientName}-${new Date().toISOString().slice(0, 10)}.html`;
     a.click();
     URL.revokeObjectURL(url);
   });
@@ -829,6 +1109,146 @@ function addPerson() {
   savePrefs();
 }
 
+/* ---------------- 客户档案库（IndexedDB，全本机） ---------------- */
+
+let currentCaseId = null;
+
+/** 把当前整案打包成可入库记录（含户型图位图，图只进 IndexedDB，不上传）。 */
+function packCase() {
+  let image = null;
+  if (state.image) {
+    const c = document.createElement("canvas");
+    c.width = state.image.naturalWidth;
+    c.height = state.image.naturalHeight;
+    c.getContext("2d").drawImage(state.image, 0, 0);
+    image = c.toDataURL("image/jpeg", 0.82);
+  }
+  return {
+    image,
+    picks: state.picks,
+    structural: state.structural,
+    bedroomAssign: state.bedroomAssign,
+    bedHead: state.bedHead,
+    northAngle: state.northAngle,
+    mirrored: state.mirrored,
+    tone: state.tone,
+    people: state.people,
+    externals: state.externals,
+    scenarios: state.scenarios,
+    storyEdits: state.storyEdits
+  };
+}
+
+function dataURLToImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("档案里的户型图读不出来"));
+    img.src = url;
+  });
+}
+
+async function refreshCaseList() {
+  const box = $("caseList");
+  if (!box) return;
+  let rows = [];
+  try {
+    rows = await listCases();
+  } catch {
+    box.innerHTML = `<p class="tips">本机存储不可用（隐私模式？），档案功能停用。</p>`;
+    return;
+  }
+  if (rows.length === 0) {
+    box.innerHTML = `<p class="tips">还没有档案。标注好之后点「保存档案」。</p>`;
+    return;
+  }
+  box.innerHTML = rows
+    .map(
+      (row) => `<div class="case-row${row.id === currentCaseId ? " active" : ""}" data-id="${row.id}">
+        <span class="case-name">${esc(row.name)}</span>
+        <span class="case-date">${new Date(row.updatedAt || row.createdAt).toLocaleString("zh-CN")}</span>
+        <button class="btn-ghost small" data-open="${row.id}" type="button">打开</button>
+        <button class="btn-ghost small" data-del="${row.id}" type="button">删除</button>
+      </div>`
+    )
+    .join("");
+
+  for (const open of box.querySelectorAll("[data-open]")) {
+    open.addEventListener("click", async () => {
+      const rec = await getCase(open.dataset.open);
+      if (!rec) return;
+      currentCaseId = rec.id;
+      $("caseName").value = rec.name || "";
+      try {
+        const image = await dataURLToImage(rec.image);
+        await applyImage(image, rec);
+      } catch (error) {
+        $("status").textContent = error.message;
+      }
+      refreshCaseList();
+    });
+  }
+  for (const del of box.querySelectorAll("[data-del]")) {
+    del.addEventListener("click", async () => {
+      await deleteCase(del.dataset.del);
+      if (currentCaseId === del.dataset.del) currentCaseId = null;
+      refreshCaseList();
+    });
+  }
+}
+
+async function saveCase() {
+  const name = ($("caseName")?.value || "").trim() || `未命名 ${new Date().toLocaleDateString("zh-CN")}`;
+  const now = Date.now();
+  const record = {
+    id: currentCaseId || `c-${now.toString(36)}`,
+    name,
+    createdAt: now,
+    updatedAt: now,
+    ...packCase()
+  };
+  try {
+    await putCase(record);
+    currentCaseId = record.id;
+    $("status").textContent = "已存档：" + name;
+    refreshCaseList();
+  } catch {
+    $("status").textContent = "存档失败：本机存储不可用";
+  }
+}
+
+/** 导出整案为 JSON 文件（客户带走 / 换机迁移）。 */
+function exportCaseJson() {
+  const name = ($("caseName")?.value || "").trim() || "未命名";
+  const blob = new Blob([JSON.stringify({ app: "KnowMyHouse", version: 1, name, savedAt: Date.now(), ...packCase() })], {
+    type: "application/json"
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `KnowMyHouse-${name}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importCaseJson(file) {
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (data.app !== "KnowMyHouse" || !data.image) throw new Error("bad");
+      currentCaseId = null;
+      $("caseName").value = data.name || "";
+      const image = await dataURLToImage(data.image);
+      await applyImage(image, data);
+      $("status").textContent = "已导入：" + (data.name || "");
+    } catch {
+      $("status").textContent = "导入失败：不是本工具导出的档案";
+    }
+  };
+  reader.readAsText(file);
+}
+
 /* ---------------- 交互 ---------------- */
 
 function bind() {
@@ -851,8 +1271,8 @@ function bind() {
   let suppressClick = false;
   function compassHitTest(cssX, cssY) {
     if (!state.showCompass || !state.image) return false;
-    // 正在选点放置时，画布任何位置都优先落点，罗盘不抢占
-    if (state.activeSlot) return false;
+    // 正在选点放置（点位或外局标注）时，画布任何位置都优先落点，罗盘不抢占
+    if (state.activeSlot || state.pendingExternal) return false;
     const k = (state.css.w || 1) / state.workW;
     const center = planCenter();
     const cx = center.x * k;
@@ -908,7 +1328,7 @@ function bind() {
     // 光标提示
     if (compassHitTest(cssX, cssY)) {
       canvas.style.cursor = "grab";
-    } else if (state.activeSlot) {
+    } else if (state.activeSlot || state.pendingExternal) {
       canvas.style.cursor = "crosshair";
     } else {
       canvas.style.cursor = "default";
@@ -929,15 +1349,32 @@ function bind() {
     if (compassDrag) pushHistory();
   });
 
-  // 点图取点：槽位处于待选状态时，点哪儿取哪儿
+  // 点图取点：槽位处于待选状态时，点哪儿取哪儿；外局标注模式下落外局标
   canvas.addEventListener("click", (event) => {
     if (suppressClick) return;
-    if (!state.image || !state.activeSlot) return;
+    if (!state.image) return;
     const rect = canvas.getBoundingClientRect();
     // 按实际显示盒子逐轴映射回工作坐标，任何缩放/留白都不会错位
     const viewx = ((event.clientX - rect.left) * state.workW) / rect.width;
     const x = state.mirrored ? state.workW - viewx : viewx;
     const y = ((event.clientY - rect.top) * state.workH) / rect.height;
+    if (state.pendingExternal) {
+      pushHistory();
+      const info = markerMountainInfo({ x, y }, planCenter(), state.northAngle);
+      state.externals.push({
+        ...state.pendingExternal,
+        x,
+        y,
+        dir: info.mountain.direction,
+        mountain: info.mountain.name
+      });
+      state.pendingExternal = null;
+      canvas.style.cursor = "default";
+      renderExternals();
+      analyzeAndRender();
+      return;
+    }
+    if (!state.activeSlot) return;
     pushHistory();
     state.picks[state.activeSlot] = { x, y };
     state.activeSlot = "";
@@ -1023,10 +1460,12 @@ function bind() {
     const prev = state.pickHistory.pop();
     if (!prev) return;
     state.picks = prev.picks;
+    state.externals = prev.externals || [];
     state.northAngle = prev.northAngle;
     $("northRange").value = String(Math.round(state.northAngle));
     syncNorthText();
     syncFacing();
+    renderExternals();
     if (state.image) analyzeAndRender();
     else draw();
   });
@@ -1047,6 +1486,31 @@ function bind() {
 
 
 
+  // ---- 外局形峦标注 ----
+  $("extAddBtn")?.addEventListener("click", () => {
+    if (!state.image) {
+      $("status").textContent = "先上传户型图";
+      return;
+    }
+    const type = $("extType").value;
+    const note = ($("extNote").value || "").trim();
+    state.pendingExternal = { type, note };
+    state.activeSlot = "";
+    canvas.style.cursor = "crosshair";
+    $("status").textContent = `点图上「${EXT_LABELS[type]}」的位置`;
+    renderSlots();
+  });
+
+  // ---- 客户档案 ----
+  $("saveCaseBtn")?.addEventListener("click", saveCase);
+  $("exportCaseBtn")?.addEventListener("click", exportCaseJson);
+  $("importCaseInput")?.addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    if (file) importCaseJson(file);
+    event.target.value = "";
+  });
+  $("importCaseBtn")?.addEventListener("click", () => $("importCaseInput")?.click());
+
   window.addEventListener("resize", () => {
     if (state.image) draw();
   });
@@ -1055,5 +1519,7 @@ function bind() {
 loadPrefs();
 renderPeople();
 renderSlots();  // 床头朝哪的下拉要一直可见，不依赖图片
+renderExternals();
 bind();
 draw();
+refreshCaseList();
