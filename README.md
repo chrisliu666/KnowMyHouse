@@ -33,7 +33,7 @@ npm start
 - `server.js` — 本地静态服务器（`npm start`）
 - `README.md` — 本文档
 
-## 修订说明：廿四山精度与讲评导出（2026-12-21，追加）
+## 修订说明：廿四山精度与讲评导出（2026-12-21）
 
 本节为追加，前文保留不动。
 
@@ -45,7 +45,7 @@ npm start
 
 ## 目录结构（补充）
 
-- `scripts/test-bagua.mjs` — 八宅内核回归（用 example.docx 真实咨询结论反推验证）
+- `scripts/test-bagua.mjs` — 八宅内核回归
 - `scripts/test-mountain.mjs` — 廿四山换算与交界提示断言
 
 ## ☕ 支持独立开发
