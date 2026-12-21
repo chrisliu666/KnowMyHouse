@@ -1121,3 +1121,27 @@ body {
     font-size: 16px;
   }
 }
+
+/* 手机端：上传按钮别被 drop-hint 的纵向 flex 拉高（修「按钮太大」） */
+@media (max-width: 560px) {
+  .drop-hint {
+    gap: 6px;
+  }
+  .drop-hint-icon {
+    font-size: 2.1rem;
+  }
+  .drop-hint strong {
+    font-size: 1rem;
+  }
+  .drop-hint span {
+    font-size: 0.78rem;
+    line-height: 1.6;
+    padding: 0 12px;
+  }
+  .drop-hint .btn-primary {
+    flex: 0 0 auto;
+    margin-top: 6px;
+    padding: 8px 22px;
+    font-size: 0.86rem;
+  }
+}
