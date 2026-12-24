@@ -8,7 +8,7 @@
 //
 // 明确不做：不建议"谁睡哪间房"。只描述"这间对这人是加分还是偏耗"，以及不搬房也能做的化解。
 
-import { starAt, directionLabel, pickTone, ISSUE_WEIGHT } from "./bagua.js";
+import { starAt, directionLabel, pickTone, ISSUE_WEIGHT, facingValueLabel } from "./bagua.js";
 
 /* ---------------- 白话词表 ---------------- */
 
@@ -181,7 +181,7 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
 
     // 床头朝向：是朝向不是位置，只补方向和做法，不再逐人说一遍
     if (type === "bedRoom" && bedHead) {
-      lines.push({ text: `头顶朝${directionLabel(bedHead)}睡。`, tone: "normal" });
+      lines.push({ text: `头顶朝${facingValueLabel(bedHead)}睡。`, tone: "normal" });
     }
 
     const ordered = [...people]
@@ -191,11 +191,8 @@ export function narrate({ people = [], points = [], issues = [], score = null, w
         const bBad = b.star.kind === "inauspicious" ? 0 : 1;
         return aBad - bBad || a.star.level - b.star.level;
       });
-    for (const { person } of ordered.slice(0, 3)) {
+    for (const { person } of ordered) {
       lines.push(judgeSentence(person, point));
-    }
-    if (ordered.length > 3) {
-      lines.push({ text: "其余人影响不大。", tone: "muted" });
     }
 
     // 这一处相关的形煞先说；同一处形煞只说一次（灶与水盆会挂同一条），避免重复
@@ -410,7 +407,7 @@ export function buildTodoList({ people = [], points = [], issues = [], wealth = 
   }
   if (bedHead) {
     optional.push({
-      title: `床头朝${directionLabel(bedHead)}`,
+      title: `床头朝${facingValueLabel(bedHead)}`,
       who: "",
       action: "若睡不安稳，可微调床头避开凶方，朝向吉方一侧。"
     });

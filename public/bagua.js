@@ -156,6 +156,26 @@ export function markerMountainInfo(point, center, northAngle = 0) {
   return { bearing, mountain: degreeToMountain(bearing), edge: boundaryNote(bearing) };
 }
 
+/** 朝向取值（廿四山名，或旧存档的八方位键）→ 八方位键，供星位判定。 */
+export function facingValueToDirKey(value) {
+  const m = MOUNTAIN_RING.find((item) => item.name === value);
+  return m ? m.direction : value;
+}
+
+/** 朝向取值 → 显示名：廿四山显示「卯山」，旧八方位键显示「东」。 */
+export function facingValueLabel(value) {
+  const m = MOUNTAIN_RING.find((item) => item.name === value);
+  return m ? `${m.name}山` : directionLabel(value);
+}
+
+// 旧存档的八方位键 → 该方位正中的廿四山（判定等价，便于统一到廿四山口径）
+const DIR_CENTER_MOUNTAIN = { N: "子", NE: "艮", E: "卯", SE: "巽", S: "午", SW: "坤", W: "酉", NW: "乾" };
+
+/** 归一化朝向取值：八方位键转成正中廿四山名，廿四山名原样通过。 */
+export function normalizeFacingValue(value) {
+  return MOUNTAIN_RING.some((item) => item.name === value) ? value : DIR_CENTER_MOUNTAIN[value] || value;
+}
+
 /* ---------------- 命卦 ---------------- */
 
 const GUA_BY_NUMBER = { 1: "坎", 2: "坤", 3: "震", 4: "巽", 6: "乾", 7: "兑", 8: "艮", 9: "离" };

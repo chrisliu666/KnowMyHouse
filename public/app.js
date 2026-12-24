@@ -17,10 +17,16 @@ import {
   angleBetweenDirections,
   pickTone,
   scoreHouse,
+  starAt,
   starMap,
-  wealthDirection
+  wealthDirection,
+  facingValueToDirKey,
+  facingValueLabel,
+  normalizeFacingValue,
+  MOUNTAIN_RING
 } from "./bagua.js";
 import { narrate, buildTodoList, buildItemQA } from "./script.js";
+import { exportDeliveryPdf } from "./export-pdf.js";
 import { analyzeFootprint } from "./footprint.js";
 import { listCases, getCase, putCase, deleteCase } from "./store.js";
 
@@ -154,7 +160,7 @@ function applyImage(image, restore = null) {
     state.picks = { ...EMPTY_PICKS(), ...restore.picks };
     state.structural = { ...EMPTY_STRUCT(), ...restore.structural };
     state.bedroomAssign = { ...EMPTY_ASSIGN(), ...restore.bedroomAssign };
-    state.bedHead = restore.bedHead || "";
+    state.bedHead = restore.bedHead ? normalizeFacingValue(restore.bedHead) : "";
     state.northAngle = Number.isFinite(restore.northAngle) ? restore.northAngle : 0;
     state.mirrored = Boolean(restore.mirrored);
     state.tone = restore.tone === "traditional" ? "traditional" : "measured";
@@ -283,41 +289,124 @@ function draw() {
   ctx.drawImage(state.image, 0, 0, cw, ch);
   ctx.restore();
 
-  // 判定点图钉：客户点的位置 + 自动算出的方位
+  // ---- 标注层：点位图钉 + 外局箭头（标签避让，吉凶配色） ----
+  const labelBoxes = []; // 本次绘制已占位的标签框，后续标签避让
+  const tryPlaceLabel = (anchorX, anchorY, textW, textH) => {
+    // 候选位：右上/左上/右下/左下/右侧/左侧，取第一个不与已有标签重叠的
+    const gap = 8;
+    const cands = [
+      [anchorX + gap, anchorY - textH - gap],
+      [anchorX - textW - gap, anchorY - textH - gap],
+      [anchorX + gap, anchorY + gap],
+      [anchorX - textW - gap, anchorY + gap],
+      [anchorX + gap, anchorY - textH / 2],
+      [anchorX - textW - gap, anchorY - textH / 2]
+    ];
+    for (const [x, y] of cands) {
+      const hit = labelBoxes.some(
+        (b) => x < b.x + b.w && x + textW > b.x && y < b.y + b.h && y + textH > b.y
+      );
+      if (!hit) {
+        labelBoxes.push({ x, y, w: textW, h: textH });
+        return [x, y];
+      }
+    }
+    // 全撞：用第一个候选并照样占位（允许叠，但优先错开）
+    labelBoxes.push({ x: cands[0][0], y: cands[0][1], w: textW, h: textH });
+    return cands[0];
+  };
+
+  const drawTag = (x, y, text, border, fg) => {
+    ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
+    const textWidth = ctx.measureText(text).width;
+    const [boxX, boxY] = tryPlaceLabel(x, y, textWidth + 10, 17);
+    ctx.fillStyle = "rgba(255,255,255,0.94)";
+    ctx.fillRect(boxX, boxY, textWidth + 10, 17);
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(boxX, boxY, textWidth + 10, 17);
+    ctx.fillStyle = fg;
+    ctx.textAlign = "left";
+    ctx.fillText(text, boxX + 5, boxY + 12.5);
+  };
+
+  // 吉凶配色：有人落绝命/五鬼→红，有人落小凶→橙，全是吉→绿
+  const fortuneOf = (dirKey) => {
+    const people = (state.people || []).filter((p) => p.birthYear);
+    if (people.length === 0) return "none";
+    let worst = 3;
+    for (const p of people) {
+      try {
+        const gua = lifeGua(p.birthYear, p.gender);
+        const star = starAt(gua.trigram, dirKey);
+        if (star) worst = Math.min(worst, star.level);
+      } catch {
+        /* 年份无效的住人跳过 */
+      }
+    }
+    return worst <= 0 ? "bad" : worst === 1 ? "mid" : "good";
+  };
+  const PIN_STYLE = {
+    bad: { fill: "#c0392b", border: "rgba(192,57,43,0.4)", fg: "#8e2419" },
+    mid: { fill: "#c2410c", border: "rgba(194,65,12,0.35)", fg: "#8a3410" },
+    good: { fill: "#8A9A7B", border: "rgba(138,154,123,0.45)", fg: "#5c6e4e" },
+    none: { fill: "#c2410c", border: "rgba(194,65,12,0.35)", fg: "#8a3410" }
+  };
+
+  const center0 = planCenter();
+
+  // 判定点图钉：客户点的位置 + 自动算出的方位（颜色 = 全宅吉凶）
   for (const slot of SLOT_DEFS) {
     const pick = state.picks[slot.key];
     if (!pick) continue;
     const x = viewX(pick.x) * k;
     const y = pick.y * k;
-    const info = markerMountainInfo({ x: viewX(pick.x), y: pick.y }, planCenter(), state.northAngle);
+    const info = markerMountainInfo({ x: viewX(pick.x), y: pick.y }, center0, state.northAngle);
+    const style = PIN_STYLE[fortuneOf(info.mountain.direction)];
 
     ctx.beginPath();
     ctx.arc(x, y, 5, 0, Math.PI * 2);
-    ctx.fillStyle = "#c2410c";
+    ctx.fillStyle = style.fill;
     ctx.fill();
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const text = `${slot.label}·${info.mountain.name}`;
-    ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
-    const textWidth = ctx.measureText(text).width;
-    const boxX = x + 9;
-    const boxY = y - 18;
-    ctx.fillStyle = "rgba(255,255,255,0.94)";
-    ctx.fillRect(boxX, boxY, textWidth + 10, 17);
-    ctx.strokeStyle = "rgba(194,65,12,0.35)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(boxX, boxY, textWidth + 10, 17);
-    ctx.fillStyle = "#8a3410";
-    ctx.textAlign = "left";
-    ctx.fillText(text, boxX + 5, boxY + 12.5);
+    drawTag(x, y, `${slot.label}·${info.mountain.name}`, style.border, style.fg);
   }
 
-  // 外局形峦标注：紫色三角标 + 标签名
+  // 外局形峦：紫色三角 + 指向宅心的箭头（箭杆标注来向）
   for (const item of state.externals) {
     const x = viewX(item.x) * k;
     const y = item.y * k;
+
+    // 箭头：从标注点指向宅心（外局冲射方向）
+    const cx = viewX(center0.x) * k;
+    const cy = center0.y * k;
+    const dx = cx - x;
+    const dy = cy - y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const gapFromCenter = 38; // 箭头尖留出罗盘中心空档
+    const endX = cx - ux * gapFromCenter;
+    const endY = cy - uy * gapFromCenter;
+    ctx.beginPath();
+    ctx.moveTo(x + ux * 10, y + uy * 10);
+    ctx.lineTo(endX, endY);
+    ctx.strokeStyle = "rgba(124,58,237,0.7)";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    // 箭头头部
+    const head = 7;
+    ctx.beginPath();
+    ctx.moveTo(endX, endY);
+    ctx.lineTo(endX - ux * head + uy * head * 0.5, endY - uy * head - ux * head * 0.5);
+    ctx.lineTo(endX - ux * head - uy * head * 0.5, endY - uy * head + ux * head * 0.5);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(124,58,237,0.9)";
+    ctx.fill();
+
     ctx.beginPath();
     ctx.moveTo(x, y - 7);
     ctx.lineTo(x + 7, y + 6);
@@ -329,19 +418,9 @@ function draw() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const text = EXT_LABELS[item.type] || item.type;
-    ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
-    const textWidth = ctx.measureText(text).width;
-    ctx.fillStyle = "rgba(255,255,255,0.94)";
-    ctx.fillRect(x + 10, y - 18, textWidth + 10, 17);
-    ctx.strokeStyle = "rgba(124,58,237,0.35)";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x + 10, y - 18, textWidth + 10, 17);
-    ctx.fillStyle = "#5b21b6";
-    ctx.textAlign = "left";
-    ctx.fillText(text, x + 15, y - 5.5);
+    const text = `${EXT_LABELS[item.type] || item.type}·${item.mountain || "?"}→宅`;
+    drawTag(x, y, text, "rgba(124,58,237,0.35)", "#5b21b6");
   }
-
   // 正在等待点选时给个提示
   if (state.activeSlot) {
     const slot = SLOT_DEFS.find((item) => item.key === state.activeSlot);
@@ -464,7 +543,8 @@ function buildFacts() {
 
   // 头顶朝哪：人躺下时头顶指的方向（枕头在东就是"东"），与"床在哪儿"分开
   if (state.bedHead) {
-    facts.bedHead = state.bedHead;
+    // 归一到八方位键供星位判定；显示层另用廿四山名
+    facts.bedHead = facingValueToDirKey(state.bedHead);
   }
 
   // 灶与水盆相冲：正对（方位夹角 150°–210°）或两者贴得过近
@@ -521,11 +601,12 @@ function renderSlots() {
       <span class="slot-label">主卧头顶朝哪</span>
       <select id="bedHeadSelect">
         <option value="">未指定</option>
-        ${DIRECTION_ALL.map(
-          ([key, label]) => `<option value="${key}"${state.bedHead === key ? " selected" : ""}>${label}</option>`
+        ${MOUNTAIN_RING.map(
+          (m) =>
+            `<option value="${m.name}"${state.bedHead === m.name ? " selected" : ""}>${m.name}山（${m.gua}·${directionLabel(m.direction)}）</option>`
         ).join("")}
       </select>
-      <span class="slot-dir">${state.bedHead ? esc(directionLabel(state.bedHead)) : "—"}</span>
+      <span class="slot-dir">${state.bedHead ? esc(facingValueLabel(state.bedHead)) : "—"}</span>
     </label>`;
 
   box.innerHTML =
@@ -892,7 +973,7 @@ function renderResult(notice) {
       <button class="btn-ghost small" id="copyStoryBtn" type="button">复制讲评</button>
       <button class="btn-ghost small" id="exportStoryBtn" type="button">导出 .md</button>
       <button class="btn-ghost small" id="exportPngBtn" type="button">导出标注图</button>
-      <button class="btn-primary small" id="exportHtmlBtn" type="button">导出成品</button>
+      <button class="btn-primary small" id="exportPdfBtn" type="button">导出 PDF</button>
       <button class="btn-ghost small" id="savePlanABtn" type="button">存甲案</button>
       <button class="btn-ghost small" id="savePlanBBtn" type="button">存乙案</button>
       <span class="story-hint">文字可直接点开修改</span>
@@ -973,64 +1054,32 @@ function renderResult(notice) {
   };
   $("exportPngBtn")?.addEventListener("click", exportPng);
 
-  /* 交付成品：单文件 HTML，图 + 讲评 + 清单 + 签名栏，手机可开可打印 */
-  $("exportHtmlBtn")?.addEventListener("click", () => {
-    const planPng = state.image ? canvas.toDataURL("image/png") : "";
-    const storyText = story.blocks
-      .map((block, bi) => {
-        const head = block.title ? `<h3>${esc(block.title)}</h3>` : "";
-        const body = block.lines
-          .map((line, li) => `<p class="${line.tone}">${esc(state.storyEdits[`${bi}.${li}`] ?? line.text)}</p>`)
-          .join("");
-        return head + body;
-      })
-      .join("");
-    const tierHtml = (label, cls, list) =>
-      list.length
-        ? `<h3 class="t-${cls}">${label}（${list.length}）</h3><ul>${list
-            .map((i) => `<li><b>${esc(i.title)}</b>${i.who ? ` <small>${esc(i.who)}</small>` : ""} — ${esc(i.action)}</li>`)
-            .join("")}</ul>`
-        : "";
-    const itemsHtml = todo.items.length
-      ? `<h3>化解物汇总</h3><table><tr><th>物品</th><th>用在哪</th><th>做法</th></tr>${todo.items
-          .map((i) => `<tr><td>${esc(i.name)}</td><td>${esc(i.where)}</td><td>${esc(i.use)}</td></tr>`)
-          .join("")}</table>`
-      : "";
-    const clientName = ($("caseName")?.value || "").trim() || "（客户）";
-    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>我看我家 · ${esc(clientName)} · 讲评</title>
-<style>
-body{font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;color:#2C1810;background:#FDFAF5;margin:0;padding:24px;max-width:760px;margin:auto;line-height:1.75}
-h1{font-family:"Noto Serif SC",serif;font-size:1.5rem;margin:0 0 4px}h2{font-size:1.05rem;border-bottom:2px solid #E5D5C0;padding-bottom:6px;margin:26px 0 10px}
-h3{font-size:0.98rem;margin:16px 0 6px}.meta{color:#8D7B6E;font-size:0.86rem;margin-bottom:18px}
-img{width:100%;border:1px solid #D4C4B0;border-radius:12px;margin:10px 0}
-p{margin:6px 0}.good{color:#5C6E4E;font-weight:500}.bad{color:#B8705A;font-weight:500}.muted{color:#8D7B6E;font-size:0.88rem}
-ul{padding-left:1.2em}li{margin:6px 0}small{color:#8D7B6E}
-table{width:100%;border-collapse:collapse;font-size:0.88rem}th,td{border:1px solid #E8DDD0;padding:6px 9px;text-align:left}th{background:#F7F0E6}
-.t-now{color:#B8705A}.t-soon{color:#A67B5B}.t-optional{color:#8A9A7B}.t-keep{color:#8D7B6E}
-.sign{margin-top:34px;border-top:1px solid #D4C4B0;padding-top:16px;font-size:0.9rem;color:#5D4037}
-.foot{margin-top:22px;font-size:0.8rem;color:#8D7B6E}
-@media print{body{background:#fff;padding:10px}}
-</style></head><body>
-<h1>我看我家 · 软装与布局讲评</h1>
-<div class="meta">客户：${esc(clientName)}　日期：${new Date().toLocaleDateString("zh-CN")}　口径：${state.tone === "traditional" ? "师父口吻" : "克制"}</div>
-${planPng ? `<h2>标注图</h2><img src="${planPng}" alt="标注图">` : ""}
-<h2>讲评</h2>${storyText || "<p>（无）</p>"}
-<p><b>${esc(story.footer)}</b></p>
-<h2>改造清单</h2>
-${tierHtml("立刻做", "now", todo.tiers.now)}${tierHtml("建议做", "soon", todo.tiers.soon)}${tierHtml("可选", "optional", todo.tiers.optional)}${tierHtml("不用动", "keep", todo.tiers.keep)}
-${itemsHtml}
-<div class="sign">讲解人：______________　日期：______________<br>备注（现场确认）：</div>
-<div class="foot">由 我看我家 · KnowMyHouse 生成 · 结论仅作传统空间经验参考，不做命运、财富、健康预测。</div>
-</body></html>`;
-    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `交付-${clientName}-${new Date().toISOString().slice(0, 10)}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+  /* 交付成品：PDF（本机画布渲染 + A4 分页打包，图 + 讲评 + 清单 + 签名栏） */
+  $("exportPdfBtn")?.addEventListener("click", async () => {
+    const btn = $("exportPdfBtn");
+    btn.disabled = true;
+    btn.textContent = "生成中…";
+    try {
+      await exportDeliveryPdf({
+        clientName: ($("caseName")?.value || "").trim() || "（客户）",
+        dateLabel: new Date().toLocaleDateString("zh-CN"),
+        toneLabel: state.tone === "traditional" ? "师父口吻" : "克制",
+        planUrl: state.image ? canvas.toDataURL("image/png") : "",
+        storyBlocks: story.blocks.map((block, bi) => ({
+          title: block.title,
+          lines: block.lines.map((line, li) => ({
+            tone: line.tone,
+            text: state.storyEdits[`${bi}.${li}`] ?? line.text
+          }))
+        })),
+        footer: story.footer,
+        tiers: todo.tiers,
+        items: todo.items
+      });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "导出 PDF";
+    }
   });
 
   $("footInfo").textContent = `点位 ${points.length} · 形煞 ${result.issues.length}`;
