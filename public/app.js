@@ -418,7 +418,8 @@ function draw() {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const text = `${EXT_LABELS[item.type] || item.type}·${item.mountain || "?"}→宅`;
+    const extInfo = markerMountainInfo({ x: viewX(item.x), y: item.y }, planCenter(), state.northAngle);
+    const text = `${EXT_LABELS[item.type] || item.type}·${extInfo.mountain.name}→宅`;
     drawTag(x, y, text, "rgba(124,58,237,0.35)", "#5b21b6");
   }
   // 正在等待点选时给个提示
@@ -561,14 +562,17 @@ function buildFacts() {
   if (struct.sofaNoBack) facts.sofaNoBack = true;
   if (struct.sharpCornerVisible) facts.sharpCornerVisible = true;
 
-  // 外局形峦标注（路冲/反弓/天斩/割脚/其他），落点方位一并参与判定
+  // 外局形峦标注（路冲/反弓/天斩/割脚/其他）：来向按当前罗盘实时推算
   if (state.externals.length) {
-    facts.externals = state.externals.map((e) => ({
-      type: e.type,
-      note: e.note,
-      dir: e.dir,
-      mountain: e.mountain
-    }));
+    facts.externals = state.externals.map((e) => {
+      const info = markerMountainInfo({ x: viewX(e.x), y: e.y }, planCenter(), state.northAngle);
+      return {
+        type: e.type,
+        note: e.note,
+        dir: info.mountain.direction,
+        mountain: info.mountain.name
+      };
+    });
   }
 
   // 次卧归属：谁住哪间，用于定向建议
@@ -759,13 +763,14 @@ function renderExternals() {
     return;
   }
   box.innerHTML = state.externals
-    .map(
-      (item, i) => `<div class="ext-row">
+    .map((item, i) => {
+      const info = markerMountainInfo({ x: viewX(item.x), y: item.y }, planCenter(), state.northAngle);
+      return `<div class="ext-row">
         <span class="ext-tag">${EXT_LABELS[item.type] || item.type}</span>
-        <span class="ext-note">${item.mountain ? `来向${item.mountain}山 · ` : ""}${esc(item.note || "—")}</span>
+        <span class="ext-note">来向${info.mountain.name}山 · ${esc(item.note || "—")}</span>
         <button class="btn-ghost small" data-ext-del="${i}" type="button">×</button>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
   for (const btn of box.querySelectorAll("[data-ext-del]")) {
     btn.addEventListener("click", () => {
@@ -794,6 +799,7 @@ function analyzeAndRender(notice, { keepEdits = false } = {}) {
   state.wealth = wealthDirection(facts);
 
   renderSlots();
+  renderExternals();
   renderResult(notice);
   draw();
 }
@@ -1409,14 +1415,8 @@ function bind() {
     const y = ((event.clientY - rect.top) * state.workH) / rect.height;
     if (state.pendingExternal) {
       pushHistory();
-      const info = markerMountainInfo({ x, y }, planCenter(), state.northAngle);
-      state.externals.push({
-        ...state.pendingExternal,
-        x,
-        y,
-        dir: info.mountain.direction,
-        mountain: info.mountain.name
-      });
+      // 只存坐标与备注；来向（廿四山/八方）始终按当前盘面实时推算，罗盘一转就跟着变
+      state.externals.push({ ...state.pendingExternal, x, y });
       state.pendingExternal = null;
       canvas.style.cursor = "default";
       renderExternals();
