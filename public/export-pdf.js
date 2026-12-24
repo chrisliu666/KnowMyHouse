@@ -74,13 +74,13 @@ export function packImagesToPdf(images, pageW = 595, pageH = 842) {
   return out;
 }
 
-/* ---------------- 报告画布 ---------------- */
+/* ---------------- 报告排版：逐页流排，四边留白，断行处换页 ---------------- */
 
 const PAGE_W_PT = 595;
 const PAGE_H_PT = 842;
 const W = 1240; // 报告画布宽（≈150dpi A4）
 const PAGE_H = Math.round((W * PAGE_H_PT) / PAGE_W_PT);
-const M = 88; // 页边距
+const M = 110; // 页边距 ≈19mm，四边等宽
 
 const FONT = `"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif`;
 const FONT_DISPLAY = `"Noto Serif SC","Source Han Serif SC",serif`;
@@ -117,39 +117,60 @@ function wrapLines(ctx, text, maxW) {
 }
 
 /**
- * 交付报告画布：标注图 + 讲评 + 四档清单 + 化解物表 + 签名栏 + 免责。
+ * 交付报告分页画布：每页四边留白，只在行边界换页（不切断行），表格画网格线。
  * @param {object} data {clientName, dateLabel, toneLabel, planUrl, storyBlocks, footer, tiers, items}
- * @returns {Promise<HTMLCanvasElement>}
+ * @returns {Promise<HTMLCanvasElement[]>} 每页一张 A4 比例画布
  */
-export async function buildReportCanvas(data) {
-  const c = document.createElement("canvas");
-  c.width = W;
-  c.height = 8000; // 先拉满，画完裁剪
-  const ctx = c.getContext("2d");
+export async function buildReportPages(data) {
+  const pages = [];
+  let ctx = null;
+  let y = 0;
 
-  ctx.fillStyle = C.bg;
-  ctx.fillRect(0, 0, c.width, c.height);
+  const newPage = () => {
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = PAGE_H;
+    ctx = c.getContext("2d");
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, PAGE_H);
+    pages.push(c);
+    y = M + 12;
+  };
+  // 只在行/块边界换页：放不下就整块挪下一页，绝不切一半
+  const ensure = (h) => {
+    if (!ctx || y + h > PAGE_H - M) newPage();
+  };
+  const contentW = () => W - M * 2;
 
-  let y = M + 44;
+  const drawText = (text, font, color, { lineH = 36, gapAfter = 0, keepWith = 0 } = {}) => {
+    const lines = wrapLines(ctx, text, contentW());
+    if (keepWith) ensure(lineH + keepWith);
+    for (const line of lines) {
+      ensure(lineH);
+      ctx.font = font;
+      ctx.fillStyle = color;
+      ctx.fillText(line, M, y + lineH * 0.72);
+      y += lineH;
+    }
+    y += gapAfter;
+  };
 
-  // 标题与 meta
-  ctx.fillStyle = C.ink;
-  ctx.font = `700 46px ${FONT_DISPLAY}`;
-  ctx.fillText("我看我家 · 软装与布局讲评", M, y);
-  y += 34;
+  /* 标题区 */
+  newPage();
+  drawText("我看我家 · 软装与布局讲评", `700 46px ${FONT_DISPLAY}`, C.ink, { lineH: 58 });
   ctx.strokeStyle = C.line;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(M, y);
-  ctx.lineTo(W - M, y);
+  ctx.moveTo(M, y + 6);
+  ctx.lineTo(W - M, y + 6);
   ctx.stroke();
-  y += 34;
-  ctx.fillStyle = C.muted;
-  ctx.font = `400 24px ${FONT}`;
-  ctx.fillText(`客户：${data.clientName}　日期：${data.dateLabel}　口径：${data.toneLabel}`, M, y);
-  y += 30;
+  y += 28;
+  drawText(`客户：${data.clientName}　日期：${data.dateLabel}　口径：${data.toneLabel}`, `400 24px ${FONT}`, C.muted, {
+    lineH: 34,
+    gapAfter: 18
+  });
 
-  // 标注图
+  /* 标注图：与标题同页，放不下整体换页 */
   if (data.planUrl) {
     const img = await new Promise((resolve) => {
       const im = new Image();
@@ -158,15 +179,13 @@ export async function buildReportCanvas(data) {
       im.src = data.planUrl;
     });
     if (img) {
-      y += 22;
-      ctx.fillStyle = C.soft;
-      ctx.font = `700 30px ${FONT}`;
-      ctx.fillText("标注图", M, y);
-      y += 20;
-      const maxW = W - M * 2;
-      const scale = Math.min(1, maxW / img.width);
+      const maxW = contentW();
+      const fitH = PAGE_H - M * 2 - 72;
+      const scale = Math.min(1, maxW / img.width, fitH / img.height);
       const dw = img.width * scale;
       const dh = img.height * scale;
+      ensure(42 + dh + 30);
+      drawText("标注图", `700 30px ${FONT}`, C.soft, { lineH: 42 });
       ctx.drawImage(img, M, y, dw, dh);
       ctx.strokeStyle = C.line;
       ctx.lineWidth = 2;
@@ -175,115 +194,112 @@ export async function buildReportCanvas(data) {
     }
   }
 
-  // 讲评
-  ctx.fillStyle = C.soft;
-  ctx.font = `700 30px ${FONT}`;
-  ctx.fillText("讲评", M, y);
-  y += 42;
-  const maxTextW = W - M * 2;
+  /* 讲评 */
+  drawText("讲评", `700 30px ${FONT}`, C.soft, { lineH: 42, gapAfter: 6, keepWith: 80 });
   const sayColors = { good: C.sage, bad: C.terracotta, muted: C.muted, normal: C.ink };
   for (const block of data.storyBlocks) {
     if (block.title) {
-      y += 8;
-      ctx.fillStyle = C.ink;
-      ctx.font = `700 27px ${FONT}`;
-      ctx.fillText(block.title, M, y);
-      y += 38;
+      drawText(block.title, `700 27px ${FONT}`, C.ink, { lineH: 38, gapAfter: 2, keepWith: 72 });
     }
     for (const line of block.lines) {
-      ctx.fillStyle = sayColors[line.tone] || C.ink;
-      ctx.font = `${line.tone === "muted" ? "400 22px" : "400 25px"} ${FONT}`;
-      const lines = wrapLines(ctx, line.text, maxTextW);
-      for (const l of lines) {
-        if (y > 7600) break;
-        ctx.fillText(l, M, y);
-        y += 36;
-      }
-      y += 4;
+      const font = line.tone === "muted" ? `400 22px ${FONT}` : `400 25px ${FONT}`;
+      drawText(line.text, font, sayColors[line.tone] || C.ink, { lineH: 36, gapAfter: 4 });
     }
     y += 10;
   }
-  ctx.fillStyle = C.ink;
-  ctx.font = `700 26px ${FONT}`;
-  for (const l of wrapLines(ctx, data.footer, maxTextW)) {
-    ctx.fillText(l, M, y);
-    y += 38;
-  }
+  drawText(data.footer, `700 26px ${FONT}`, C.ink, { lineH: 38, gapAfter: 22, keepWith: 60 });
 
-  // 改造清单
-  y += 22;
-  ctx.fillStyle = C.soft;
-  ctx.font = `700 30px ${FONT}`;
-  ctx.fillText("改造清单", M, y);
-  y += 42;
+  /* 改造清单 */
+  drawText("改造清单", `700 30px ${FONT}`, C.soft, { lineH: 42, gapAfter: 6, keepWith: 80 });
   const tierColor = { now: C.terracotta, soon: C.camel, optional: C.sage, keep: C.muted };
-  for (const [key, label] of [["now", "立刻做"], ["soon", "建议做"], ["optional", "可选"], ["keep", "不用动"]]) {
+  for (const [key, label] of [
+    ["now", "立刻做"],
+    ["soon", "建议做"],
+    ["optional", "可选"],
+    ["keep", "不用动"]
+  ]) {
     const list = data.tiers[key] || [];
     if (!list.length) continue;
-    ctx.fillStyle = tierColor[key];
-    ctx.font = `700 25px ${FONT}`;
-    ctx.fillText(`${label}（${list.length}）`, M, y);
-    y += 36;
+    drawText(`${label}（${list.length}）`, `700 25px ${FONT}`, tierColor[key], { lineH: 36, keepWith: 72 });
     for (const item of list) {
-      ctx.fillStyle = C.ink;
-      ctx.font = `700 23px ${FONT}`;
       const head = item.who ? `${item.title}（${item.who}）` : item.title;
-      for (const l of wrapLines(ctx, head, maxTextW)) {
-        ctx.fillText(l, M, y);
-        y += 32;
-      }
-      ctx.fillStyle = C.soft;
-      ctx.font = `400 22px ${FONT}`;
-      for (const l of wrapLines(ctx, item.action, maxTextW)) {
-        ctx.fillText(l, M, y);
-        y += 32;
-      }
-      y += 8;
+      drawText(head, `700 23px ${FONT}`, C.ink, { lineH: 32, keepWith: 64 });
+      drawText(item.action, `400 22px ${FONT}`, C.soft, { lineH: 32, gapAfter: 8 });
     }
     y += 10;
   }
 
-  // 化解物汇总
+  /* 化解物汇总：规整网格表 */
   if (data.items.length) {
-    y += 12;
-    ctx.fillStyle = C.soft;
-    ctx.font = `700 30px ${FONT}`;
-    ctx.fillText("化解物汇总", M, y);
-    y += 36;
-    const cols = [M, M + 240, M + 480];
-    const colW = [220, 220, maxTextW - 480];
-    ctx.fillStyle = C.muted;
-    ctx.font = `700 21px ${FONT}`;
-    ["物品", "用在哪", "做法"].forEach((h, i) => ctx.fillText(h, cols[i], y));
-    y += 28;
-    ctx.strokeStyle = C.line;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(M, y);
-    ctx.lineTo(W - M, y);
-    ctx.stroke();
-    y += 28;
-    for (const item of data.items) {
-      const cells = [item.name, item.where, item.use];
-      const cellLines = cells.map((t, i) => wrapLines(ctx, t, colW[i]));
-      const rowH = Math.max(...cellLines.map((l) => l.length)) * 30 + 6;
-      ctx.fillStyle = C.ink;
-      ctx.font = `400 22px ${FONT}`;
-      cellLines.forEach((lines, i) => {
-        lines.forEach((l, li) => ctx.fillText(l, cols[i], y + li * 30));
-      });
-      y += rowH;
+    drawText("化解物汇总", `700 30px ${FONT}`, C.soft, { lineH: 42, gapAfter: 10, keepWith: 140 });
+
+    const maxW = contentW();
+    const c0 = Math.round(maxW * 0.2);
+    const c1 = Math.round(maxW * 0.28);
+    const colW = [c0, c1, maxW - c0 - c1];
+    const colX = [M, M + c0, M + c0 + c1];
+    const pad = 12;
+    const lh = 30;
+
+    ctx.font = `400 22px ${FONT}`;
+    const rows = data.items.map((it) => [it.name, it.where, it.use].map((t, i) => wrapLines(ctx, t, colW[i] - pad * 2)));
+    const heights = rows.map((cells) => Math.max(1, ...cells.map((l) => l.length)) * lh + pad * 2);
+    const headerH = 46;
+
+    const gridV = (top, h) => {
       ctx.strokeStyle = C.line;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(M, y - 8);
-      ctx.lineTo(W - M, y - 8);
+      for (const x of [M, colX[1], colX[2], W - M]) {
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, top + h);
+      }
       ctx.stroke();
-    }
-    y += 20;
+    };
+    const drawHeader = () => {
+      ensure(headerH + heights[0] + 4); // 表头与首行尽量同页
+      const top = y;
+      ctx.fillStyle = C.muted;
+      ctx.font = `700 21px ${FONT}`;
+      ["物品", "用在哪", "做法"].forEach((h, i) => ctx.fillText(h, colX[i] + pad, top + 30));
+      y = top + headerH;
+      gridV(top, headerH);
+      ctx.strokeStyle = C.line;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(M, top);
+      ctx.lineTo(W - M, top);
+      ctx.moveTo(M, y);
+      ctx.lineTo(W - M, y);
+      ctx.stroke();
+    };
+    drawHeader();
+    rows.forEach((cells, i) => {
+      if (y + heights[i] > PAGE_H - M) {
+        newPage();
+        drawHeader();
+      }
+      const top = y;
+      ctx.font = `400 22px ${FONT}`;
+      ctx.fillStyle = C.ink;
+      cells.forEach((lines, ci) => {
+        lines.forEach((l, li) => ctx.fillText(l, colX[ci] + pad, top + pad + 22 + li * lh));
+      });
+      y = top + heights[i];
+      gridV(top, heights[i]);
+      ctx.strokeStyle = C.line;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(M, y);
+      ctx.lineTo(W - M, y);
+      ctx.stroke();
+    });
+    y += 16;
   }
 
-  // 签名栏与免责
-  y += 30;
+  /* 签名栏与免责 */
+  ensure(230);
+  y += 12;
   ctx.strokeStyle = C.line;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -291,65 +307,51 @@ export async function buildReportCanvas(data) {
   ctx.lineTo(W - M, y);
   ctx.stroke();
   y += 40;
-  ctx.fillStyle = C.soft;
-  ctx.font = `400 23px ${FONT}`;
-  ctx.fillText("讲解人：______________　日期：______________", M, y);
-  y += 34;
-  ctx.fillText("备注（现场确认）：", M, y);
-  y += 24;
+  drawText("讲解人：______________　日期：______________", `400 23px ${FONT}`, C.soft, { lineH: 34 });
+  drawText("备注（现场确认）：", `400 23px ${FONT}`, C.soft, { lineH: 34 });
+  ensure(110);
+  ctx.strokeStyle = C.line;
+  ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(M, y + 40);
-  ctx.lineTo(W - M, y + 40);
-  ctx.moveTo(M, y + 90);
-  ctx.lineTo(W - M, y + 90);
+  ctx.moveTo(M, y + 30);
+  ctx.lineTo(W - M, y + 30);
+  ctx.moveTo(M, y + 80);
+  ctx.lineTo(W - M, y + 80);
   ctx.stroke();
-  y += 130;
-  ctx.fillStyle = C.muted;
-  ctx.font = `400 19px ${FONT}`;
-  ctx.fillText("由 我看我家 · KnowMyHouse 生成 · 结论仅作传统空间经验参考，不做命运、财富、健康预测。", M, y);
-  y += M;
+  y += 108;
+  drawText("由 我看我家 · KnowMyHouse 生成 · 结论仅作传统空间经验参考，不做命运、财富、健康预测。", `400 19px ${FONT}`, C.muted, {
+    lineH: 28
+  });
 
-  // 裁剪到实际高度
-  const out = document.createElement("canvas");
-  out.width = W;
-  out.height = Math.max(PAGE_H, Math.min(8000, Math.round(y)));
-  const octx = out.getContext("2d");
-  octx.fillStyle = C.bg;
-  octx.fillRect(0, 0, out.width, out.height);
-  octx.drawImage(c, 0, 0);
-  return out;
+  /* 页脚页码（置于下边距内） */
+  pages.forEach((c, i) => {
+    const pctx = c.getContext("2d");
+    pctx.fillStyle = C.muted;
+    pctx.font = `400 19px ${FONT}`;
+    pctx.textAlign = "center";
+    pctx.fillText(`第 ${i + 1} / ${pages.length} 页`, W / 2, PAGE_H - M + 46);
+    pctx.textAlign = "left";
+  });
+
+  return pages;
 }
 
 function canvasToJpeg(canvas) {
   return new Promise((resolve) => {
     canvas.toBlob(async (blob) => {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      resolve(bytes);
+      resolve(new Uint8Array(await blob.arrayBuffer()));
     }, "image/jpeg", 0.92);
   });
 }
 
-/** 画布按 A4 比例切页 → JPEG → PDF 字节。 */
-export async function reportCanvasToPdf(reportCanvas) {
-  const images = [];
-  for (let top = 0; top < reportCanvas.height; top += PAGE_H) {
-    const h = Math.min(PAGE_H, reportCanvas.height - top);
-    const page = document.createElement("canvas");
-    page.width = reportCanvas.width;
-    page.height = PAGE_H; // 不足一页留白补满，打印更整齐
-    const ctx = page.getContext("2d");
-    ctx.fillStyle = C.bg;
-    ctx.fillRect(0, 0, page.width, page.height);
-    ctx.drawImage(reportCanvas, 0, top, reportCanvas.width, h, 0, 0, reportCanvas.width, h);
-    images.push({ bytes: await canvasToJpeg(page), width: page.width, height: page.height });
-  }
-  return packImagesToPdf(images, PAGE_W_PT, PAGE_H_PT);
-}
-
 /** 一键导出交付 PDF。 */
 export async function exportDeliveryPdf(data) {
-  const report = await buildReportCanvas(data);
-  const pdf = await reportCanvasToPdf(report);
+  const pages = await buildReportPages(data);
+  const images = [];
+  for (const page of pages) {
+    images.push({ bytes: await canvasToJpeg(page), width: page.width, height: page.height });
+  }
+  const pdf = packImagesToPdf(images, PAGE_W_PT, PAGE_H_PT);
   const blob = new Blob([pdf], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
